@@ -1,0 +1,15 @@
+{
+  "name": "sheetshot",
+  "version": "0.1.0",
+  "description": "Render Excel (.xlsx) sheets to PNG or base64. Zero dependencies in the browser.",
+  "type": "module",
+  "exports": "./src/index.js",
+  "files": ["src"],
+  "sideEffects": false,
+  "scripts": { "test": "node --test" },
+  "engines": { "node": ">=21.2" },
+  "license": "MIT",
+  "peerDependencies": { "@napi-rs/canvas": ">=0.1.60" },
+  "peerDependenciesMeta": { "@napi-rs/canvas": { "optional": true } },
+  "devDependencies": { "@napi-rs/canvas": "^1.2.1" }
+}
