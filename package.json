@@ -1,20 +1,53 @@
 {
   "name": "xlsx2png",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Render Excel (.xlsx) sheets to PNG or base64, in Node and the browser. Charts, shapes, conditional formatting. No LibreOffice, no headless browser.",
-  "keywords": ["xlsx", "excel", "png", "image", "base64", "screenshot", "thumbnail", "preview", "render", "spreadsheet", "xlsx-to-png", "excel-to-image"],
+  "keywords": [
+    "xlsx",
+    "excel",
+    "png",
+    "image",
+    "base64",
+    "screenshot",
+    "thumbnail",
+    "preview",
+    "render",
+    "spreadsheet",
+    "xlsx-to-png",
+    "excel-to-image"
+  ],
   "author": "Shintaro Morimoto (https://github.com/morimori00)",
   "license": "MIT",
   "homepage": "https://github.com/morimori00/xlsx2png#readme",
-  "repository": { "type": "git", "url": "git+https://github.com/morimori00/xlsx2png.git" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/morimori00/xlsx2png.git"
+  },
   "bugs": "https://github.com/morimori00/xlsx2png/issues",
   "type": "module",
-  "exports": { "types": "./src/index.d.ts", "default": "./src/index.js" },
-  "files": ["src"],
+  "exports": {
+    "types": "./src/index.d.ts",
+    "default": "./src/index.js"
+  },
+  "files": [
+    "src"
+  ],
   "sideEffects": false,
-  "scripts": { "test": "node --test test/*.test.js" },
-  "engines": { "node": ">=21.2" },
-  "peerDependencies": { "@napi-rs/canvas": ">=0.1.60" },
-  "peerDependenciesMeta": { "@napi-rs/canvas": { "optional": true } },
-  "devDependencies": { "@napi-rs/canvas": "^1.2.1" }
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=21.2"
+  },
+  "peerDependencies": {
+    "@napi-rs/canvas": ">=0.1.60"
+  },
+  "peerDependenciesMeta": {
+    "@napi-rs/canvas": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@napi-rs/canvas": "^1.2.1"
+  }
 }
