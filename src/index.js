@@ -1,0 +1,69 @@
+import { readWorkbook } from './xlsx.js'
+import { renderSheet } from './render.js'
+import { allShapes, imageSize } from './drawing.js'
+import { loadOfficeFonts } from './fonts.js'
+
+const MAX_PICTURE = 1e8 // decoded pixels
+
+/** Decodes the pictures of a sheet in place. Formats a canvas cannot draw (EMF, WMF) and broken files are left out. */
+async function loadPictures(shapes, decode) {
+  const images = new Map()
+  for (const s of allShapes(shapes)) {
+    const [w, h] = s.picture && imageSize(s.picture) || [0, 0]
+    if (w * h > 0 && w * h <= MAX_PICTURE && !images.has(s.picture)) images.set(s.picture, await decode(s.picture).catch(() => null))
+    s.image = images.get(s.picture)
+  }
+}
+
+async function canvasFactory(model) {
+  if (typeof OffscreenCanvas !== 'undefined') {
+    await loadPictures(model.shapes, bytes => createImageBitmap(new Blob([bytes])))
+    return (w, h) => new OffscreenCanvas(w, h)
+  }
+  const peer = '@napi-rs/canvas' // a variable, so that browser bundlers do not try to resolve it
+  let napi
+  try {
+    napi = await import(/* webpackIgnore: true */ /* @vite-ignore */ peer)
+  } catch (cause) {
+    throw new Error('No canvas available. In Node, run: npm install @napi-rs/canvas', { cause })
+  }
+  await loadOfficeFonts(napi.GlobalFonts, [...model.fonts])
+  await loadPictures(model.shapes, bytes => napi.loadImage(bytes))
+  return napi.createCanvas
+}
+
+/**
+ * Worksheet names in workbook order.
+ * @param {ArrayBuffer | Uint8Array | Blob} data contents of an .xlsx file
+ * @returns {Promise<string[]>}
+ */
+export async function sheetNames(data) {
+  return (await readWorkbook(data)).names
+}
+
+/**
+ * Renders one sheet to PNG bytes.
+ * @param {ArrayBuffer | Uint8Array | Blob} data contents of an .xlsx file
+ * @param {{ sheet?: string | number, scale?: number }} [options] sheet: name or 0-based index (default 0); scale: pixel ratio (default 2)
+ * @returns {Promise<Uint8Array>}
+ */
+export async function sheetToPng(data, { sheet = 0, scale = 2 } = {}) {
+  if (!Number.isFinite(scale) || scale <= 0) throw new Error('scale must be a number greater than 0')
+  const model = await (await readWorkbook(data)).sheet(sheet)
+  const canvas = renderSheet(model, await canvasFactory(model), scale)
+  const blob = await canvas.convertToBlob({ type: 'image/png' })
+  return new Uint8Array(await blob.arrayBuffer())
+}
+
+/**
+ * Renders one sheet to a base64 PNG, without a `data:` prefix. Same arguments as sheetToPng.
+ * @param {ArrayBuffer | Uint8Array | Blob} data
+ * @param {{ sheet?: string | number, scale?: number }} [options]
+ * @returns {Promise<string>}
+ */
+export async function sheetToBase64(data, options) {
+  const bytes = await sheetToPng(data, options)
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return btoa(binary)
+}

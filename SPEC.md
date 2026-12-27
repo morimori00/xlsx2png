@@ -14,6 +14,7 @@ sheetToPng(data, options?)    // -> Promise<Uint8Array>, PNG bytes
 sheetToBase64(data, options?) // -> Promise<string>, raw base64, no `data:` prefix
 ```
 
+- Browsers draw on `OffscreenCanvas`; both it and `@napi-rs/canvas` encode through `convertToBlob`.
 - `data`: `ArrayBuffer | Uint8Array (incl. Buffer, respect byteOffset) | Blob/File`
 - `options.sheet`: name or 0-based index, default `0`. Unknown sheet throws an Error listing the names.
 - `options.scale`: pixel ratio, default `2`. Must be a finite number > 0.
@@ -28,8 +29,13 @@ Sheet = {
   cols: number[],      // width in CSS px per column, 0 = hidden. Length = used range
   rows: number[],      // height in CSS px per row, 0 = hidden. Length = used range
   autoRows: boolean[], // true if the file gives no explicit height (renderer may grow it for wrapped text)
-  cells: { r, c, text, type, style }[],  // 0-based; type: 'n' | 's' | 'b' | 'e'; text is already formatted
+  cells: { r, c, text, type, style, value? }[],  // 0-based; type: 'n' | 's' | 'b' | 'e'; text is already formatted
+                       // value: the number, only for General cells, so the renderer can round it to the column
   merges: { r, c, r2, c2 }[],            // 0-based, inclusive
+  blockers: { r, c }[],  // formulas giving "": they look empty but stop text overflow
+  shapes: Shape[],     // back to front; see readDrawing
+  fonts: Set<string>,  // every font name the sheet uses
+  defaultCol: number,  // px width of columns past the used range, added when text runs past it
   showGrid: boolean
 }
 style = {
@@ -40,7 +46,7 @@ style = {
 }
 ```
 
-- Used range = from A1 to the last cell with text, fill or border, extended by merges that touch it. An empty
+- Used range = from A1 to the last cell with text, fill or border, extended by merges that touch it and by shapes. An empty
   sheet gives 1x1. Styled `<row>`/`<col>` defaults must not blow the range up to 16384 columns or 1M rows.
 - ZIP: read the central directory; stored + deflate. Tolerate directory entries and data descriptors.
 - Resolve parts through `_rels` (never assume `sheet1.xml`); accept absolute and relative targets, and
@@ -48,14 +54,15 @@ style = {
 - Shared strings (rich text joined, phonetic `<rPh>` runs skipped), inline strings, `str` formula results,
   booleans, errors, and cached formula values. Cells or rows without an `r` attribute follow the previous one.
 - Colours: rgb, indexed (default palette + custom), theme + tint (theme index order lt1, dk1, lt2, dk2, ...).
-- Column px: `trunc((256*w + trunc(128/7)) / 256 * 7)`; default width 8.43 chars -> 64 px. Row px: pt * 96/72,
+- Column px: `trunc((256*w + trunc(128/d)) / 256 * d)`, d = digit width of the default font (Calibri 11 -> 7,
+  Yu Gothic / MS PGothic 11 -> 8). Default column: 64 px for d = 7, 72 px for d = 8. Row px: pt * 96/72,
   default from `sheetFormatPr`, else 20 px.
 - Not a ZIP -> a clear Error. A legacy `.xls` or password-protected file (CFB magic `D0CF11E0`) -> an Error
   that says so. Chartsheets are omitted from `names`.
 
 ## `src/format.js`
 
-`formatValue(value: number, code: string, date1904 = false)` -> string
+`formatValue(value: number | string, code: string, date1904 = false)` -> string
 
 General (max 11 significant characters, as Excel shows it), 0/#/? digits, thousands and scaling commas, percent,
 scientific, simple fractions, quoted/escaped literals, `_x` and `*x`, `[Red]`-type tags ignored, `[$¥-411]`
@@ -70,14 +77,48 @@ including the Japanese ids 27-36 and 50-58. An unsupported code falls back to Ge
 - White background, then fills, gridlines (`#d4d4d4`, only where `showGrid` and the cell has no fill), text, borders.
 - `general` alignment: numbers right, booleans/errors centre, text left. Vertical top/center/bottom.
 - Unwrapped text overflows into empty neighbours as in Excel and is clipped by non-empty ones; numbers that do
-  not fit become `###`. Wrapped text breaks on spaces, between CJK characters and on `\n`; auto-height rows grow.
+  not fit are rounded (General), squeezed a little (substitute fonts are often wider), then become `###`. Wrapped text breaks on spaces, between CJK characters and on `\n`; auto-height rows grow.
 - Merges are drawn as one box, with the border taken from the outer cells.
 - Borders: hair/thin 1px, medium 2px, thick 3px, double, dashed and dotted variants.
 - Append sensible CJK-capable fallbacks to the font family; quote and escape the font name.
 
+- Shapes are drawn last: rect, roundRect, ellipse, straight lines with triangle arrowheads, and their text (runs,
+  wrapping, insets, alignment). Other outlines become their bounding box, bent connectors a straight line. Colours
+  and line widths fall back to the shape style and the theme. Members of a group are placed as fractions of its box.
+
+- Pictures (PNG, JPEG, GIF; cropped and flipped as stored) are drawn like shapes. Over 100 Mpx, broken or in another
+  format: left out.
+
+## `src/formula.js`, `src/conditional.js`
+
+- `compile(text, base)` -> function; `evaluate(f, book, sheet, r, c)` -> value or `CellError`. Only for conditional
+  formats: cells give their stored values, nothing is recalculated. An unsupported formula throws an Error.
+- `readRules` reads the 2007 rules and the 2010 ones in `<extLst>`; `applyRules` works them into the cells: the first
+  rule to set a property wins, `stopIfTrue` is respected. Work is limited by a budget of cells looked at.
+- What is skipped is reported once per sheet with `console.warn('sheetshot: ...')`.
+
+## `src/drawing.js`, `src/chart.js`
+
+- `readDrawing(root, theme)` -> shapes, pictures, groups (`kids`, each with `box` fractions) and chart frames.
+- `readChart(root, theme, lookup, warn)` -> model, `drawChart(ctx, model, w, h)`. Cached values are used; without a cache
+  `lookup` reads the cells. Elements left out mean "off" in files of Excel 2007 and "on" in later ones.
+- Axis limits follow Excel's rules: from zero unless the data spans less than 1/6 of its maximum, 5% headroom, steps
+  of 1, 2 or 5.
+
+Helpers: `src/xml.js` (parser), `src/color.js` (theme colours), `src/text.js` (CSS font, line breaking).
+
+## `src/fonts.js`
+
+Target look: Excel on Windows 11. Fonts are never bundled (licence).
+
+- `resolveFont(name)`: localized -> English family, and Light/Medium/... suffix -> weight.
+- `digitWidth(font)`, `lineHeight(font)`: Windows metrics at 96 dpi, independent of the fonts installed.
+- `loadOfficeFonts(GlobalFonts, names)`: Node on macOS only; loads the fonts inside Office for Mac, including
+  the inner faces of `.ttc` files, each registered under `weightName(family, weight)`.
+
 ## Out of scope for 0.1
 
-Charts, images, shapes, conditional formatting, rotated text, pattern/gradient fills (use the solid colour), `.xls`.
+Surface and chartex charts, error bars, EMF/WMF pictures, shadows, table styles, rotated text, pattern/gradient fills (use the solid colour), `.xls`.
 
 ## Working rules
 

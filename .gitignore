@@ -2,3 +2,4 @@ node_modules/
 gt/
 .origin.git/
 test/out/
+.DS_Store

@@ -1,0 +1,58 @@
+import { kid, number } from './xml.js'
+
+
+const OFFICE_THEME = 'FFFFFF 000000 E7E6E6 44546A 4472C4 ED7D31 A5A5A5 FFC000 5B9BD5 70AD47 0563C1 954F72'.split(' ')
+const THEME_ORDER = ['lt1', 'dk1', 'lt2', 'dk2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6', 'hlink', 'folHlink']
+
+const channels = hex => [0, 2, 4].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+const toHex = rgb => rgb.map(c => Math.min(255, Math.max(0, Math.round(c * 255))).toString(16).padStart(2, '0')).join('')
+
+/** Changes the lightness in HSL and keeps hue and saturation. */
+function relight(hex, change) {
+  const rgb = channels(hex)
+  const max = Math.max(...rgb), min = Math.min(...rgb), l = (max + min) / 2
+  const l2 = Math.min(1, Math.max(0, change(l)))
+  // With hue and saturation fixed, every channel's distance from L scales with the chroma available at L.
+  const room = x => 1 - Math.abs(2 * x - 1), k = room(l) ? room(l2) / room(l) : 0
+  return toHex(rgb.map(c => l2 + (c - l) * k))
+}
+export const applyTint = (hex, tint) => relight(hex, l => tint < 0 ? l * (1 + tint) : l * (1 - tint) + tint)
+
+export function themeColors(themeRoot) {
+  const scheme = kid(kid(themeRoot, 'themeElements'), 'clrScheme')
+  return THEME_ORDER.map((name, i) => {
+    const c = kid(scheme, name)?.kids[0]?.attrs
+    return c?.lastClr ?? c?.val ?? OFFICE_THEME[i]
+  })
+}
+
+
+const ALIAS = { bg1: 'lt1', tx1: 'dk1', bg2: 'lt2', tx2: 'dk2' }
+const PRESET = { black: '000000', white: 'FFFFFF', red: 'FF0000' }
+
+/** '#rrggbb' or '#rrggbbaa' of the DrawingML colour element inside `node`, or null. */
+export function shapeColor(node, colors) {
+  const c = node?.kids.find(k => k.name.endsWith('Clr')), v = c?.attrs.val
+  let hex = { srgbClr: v, sysClr: c?.attrs.lastClr, prstClr: PRESET[v], schemeClr: colors[THEME_ORDER.indexOf(ALIAS[v] ?? v)] }[c?.name], alpha = ''
+  if (!/^[\da-f]{6}$/i.test(hex ?? '')) return null
+  // Shade and tint mix with black and white in linear light.
+  const mix = f => toHex(channels(hex).map(x => {
+    const y = f(x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)
+    return y <= 0.0031308 ? y * 12.92 : 1.055 * y ** (1 / 2.4) - 0.055
+  }))
+  for (const { name, attrs } of c.kids) {
+    const n = Math.min(10, Math.max(-1, number(attrs.val, 100000) / 100000))
+    if (name === 'shade') hex = mix(x => x * Math.abs(n))
+    else if (name === 'tint') hex = mix(x => 1 - (1 - x) * Math.min(1, Math.abs(n)))
+    else if (name === 'lumMod') hex = relight(hex, l => l * n)
+    else if (name === 'lumOff') hex = relight(hex, l => l + n)
+    else if (name === 'alpha') alpha = toHex([n])
+  }
+  return `#${hex}${alpha}`.toLowerCase()
+}
+
+/** Colour of a chart series without one of its own: the six accents, then darker and lighter rounds of them. */
+export const seriesColor = (i, colors) => {
+  const hex = colors[4 + i % 6], round = Math.floor(i / 6) % 3
+  return '#' + (/^[\da-f]{6}$/i.test(hex) ? round ? relight(hex, l => round === 1 ? l * 0.6 : l * 0.8 + 0.2) : hex : '808080').toLowerCase()
+}

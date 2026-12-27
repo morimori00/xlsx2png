@@ -1,0 +1,290 @@
+import { drawChart } from './chart.js'
+import { shapeColor, themeColors } from './color.js'
+import { lineHeight } from './fonts.js'
+import { cssFont, drawLines, UNITS } from './text.js'
+import { isOn, kid, kids, number } from './xml.js'
+
+export const emu = (value, fallback = 0) => number(value, fallback) / 9525
+const clamp = (n, low, high) => Math.min(high, Math.max(low, n))
+
+// ---- Reading ----
+
+/** What drawings take from the theme. `fonts` collects the names of the fonts used. */
+export function readTheme(root) {
+  const colors = themeColors(root), elements = kid(root, 'themeElements'), fonts = new Set()
+  return {
+    colors, fonts, lines: kids(kid(kid(elements, 'fmtScheme'), 'lnStyleLst'), 'ln').map(ln => emu(ln.attrs.w, 9525)),
+    /** Font for "+mn-ea"-style names; `script` is 'lt' or 'ea'. */
+    font(name, script) {
+      if (name[0] === '+') {
+        const f = kid(kid(elements, 'fontScheme'), name.startsWith('+mj') ? 'majorFont' : 'minorFont')
+        name = script === 'lt' ? kid(f, 'latin')?.attrs.typeface || 'Calibri'
+          : kid(f, 'ea')?.attrs.typeface || kids(f, 'font').find(x => x.attrs.script === 'Jpan')?.attrs.typeface || 'Yu Gothic'
+      }
+      fonts.add(name)
+      return name
+    }
+  }
+}
+
+/** Colour of the fill inside `parent`, null for none, `fallback` when it does not say. */
+export function readFill(parent, theme, fallback = null, group = null) {
+  if (kid(parent, 'noFill')) return null
+  if (kid(parent, 'grpFill')) return group
+  const own = kid(parent, 'solidFill') ?? kid(kid(kid(parent, 'gradFill'), 'gsLst'), 'gs')
+  const pattern = kid(parent, 'pattFill')
+  return own ? shapeColor(own, theme.colors) : pattern ? shapeColor(kid(pattern, 'fgClr'), theme.colors) : fallback
+}
+
+/** { line, lineWidth, dash } of an <a:ln>. */
+export const readLine = (ln, theme, color = null, width = 1) => ({
+  line: readFill(ln, theme, color), lineWidth: clamp(ln?.attrs.w === undefined ? width : emu(ln.attrs.w), 0, 2000), dash: kid(ln, 'prstDash')?.attrs.val
+})
+
+/** Font of run properties; what they leave out comes from `base`. */
+export function readFont(props, theme, base) {
+  const a = props?.attrs ?? {}, face = (tag, script) => { const name = kid(props, tag)?.attrs.typeface; return name ? theme.font(name, script) : base[tag] }
+  return {
+    latin: face('latin', 'lt'), ea: face('ea', 'ea'), size: a.sz === undefined ? base.size : clamp(number(a.sz, 1000) / 100, 1, 409),
+    bold: a.b === undefined ? base.bold : isOn(a.b), italic: a.i === undefined ? base.italic : isOn(a.i),
+    underline: a.u === undefined ? base.underline : a.u !== 'none', strike: a.strike === undefined ? base.strike : a.strike !== 'noStrike',
+    color: readFill(props, theme, base.color) ?? '#00000000'
+  }
+}
+export const baseFont = (theme, set, size, color) => ({
+  latin: theme.font(`+${set}-lt`, 'lt'), ea: theme.font(`+${set}-ea`, 'ea'), size, bold: false, italic: false, underline: false, strike: false, color
+})
+
+/** As in Office, Latin characters use one font and the rest the East Asian one. */
+const splitFonts = (text, font) => (text.match(/[\0-\u024f]+|[^\0-\u024f]+/g) ?? ['']).map(t => ({ text: t, font: { ...font, name: t && t < '\u0250' ? font.latin : font.ea } }))
+
+/** Paragraphs of a text body: [{ align, runs: [{ text, font, field? }] }]; [] without any text. */
+export function readText(body, theme, base, align = 'left') {
+  const paragraphs = kids(body, 'p').flatMap(p => {
+    const props = kid(p, 'pPr'), own = readFont(kid(props, 'defRPr'), theme, base), lines = [[]]
+    for (const k of p.kids) {
+      if (k.name === 'br') lines.push([])
+      else if (k.name === 'r' || k.name === 'fld') lines.at(-1).push(...splitFonts(kid(k, 't')?.text ?? '', readFont(kid(k, 'rPr'), theme, own)).map((run, i) => k.name === 'fld' ? { ...run, field: i ? '' : k.attrs.type } : run))
+    }
+    const empty = readFont(kid(p, 'endParaRPr') ?? kid(kid(p, 'r'), 'rPr'), theme, own)
+    return lines.map(l => ({ align: { ctr: 'center', r: 'right', l: 'left' }[props?.attrs.algn] ?? align, runs: l.length ? l : splitFonts('', empty) }))
+  })
+  return paragraphs.some(p => p.runs.some(r => r.text)) ? paragraphs : []
+}
+
+const unwrap = node => node.kids.flatMap(k => k.name === 'AlternateContent' ? kid(k, 'Choice')?.kids ?? [] : [k])
+const OBJECTS = ['sp', 'cxnSp', 'pic', 'graphicFrame', 'grpSp']
+const isHidden = node => node.kids.some(k => /^nv/.test(k.name) && isOn(kid(k, 'cNvPr')?.attrs.hidden))
+
+function readShape(node, theme, groupFill) {
+  if (isHidden(node)) return null
+  const props = kid(node, node.name === 'grpSp' ? 'grpSpPr' : 'spPr'), xfrm = kid(props, 'xfrm') ?? kid(node, 'xfrm')
+  const common = { flipH: isOn(xfrm?.attrs.flipH), flipV: isOn(xfrm?.attrs.flipV), rotation: number(xfrm?.attrs.rot, 0) / 60000, xfrm }
+  if (node.name === 'graphicFrame') {
+    const data = kid(kid(node, 'graphic'), 'graphicData'), chart = kid(data, 'chart')
+    return chart && { ...common, kind: 'chart', chart: chart.attrs.id, uri: data.attrs.uri }
+  }
+  if (node.name === 'grpSp') {
+    const fill = readFill(props, theme, null, groupFill)
+    return { ...common, kind: 'group', kids: placeKids(unwrap(node).filter(k => OBJECTS.includes(k.name)).flatMap(k => readShape(k, theme, fill) ?? []), common) }
+  }
+  const style = kid(node, 'style'), geometry = kid(props, 'prstGeom'), kind = geometry?.attrs.prst ?? 'rect'
+  const styled = name => { const ref = kid(style, name); return number(ref?.attrs.idx, 0) > 0 ? shapeColor(ref, theme.colors) : null }
+  const ln = kid(props, 'ln'), end = name => (kid(ln, name)?.attrs.type ?? 'none') !== 'none'
+  const blip = kid(node, 'blipFill'), crop = kid(blip, 'srcRect')?.attrs ?? {}
+  const body = kid(node, 'txBody'), box = kid(body, 'bodyPr')?.attrs ?? {}, fontRef = kid(style, 'fontRef')
+  return {
+    ...common, kind: node.name === 'cxnSp' || /^line$|Connector/.test(kind) ? 'line' : kind,
+    picture: kid(blip, 'blip')?.attrs.embed, crop: ['l', 't', 'r', 'b'].map(k => clamp(number(crop[k], 0) / 100000, 0, 1)),
+    radius: clamp(number(/^val (\d+)$/.exec(kid(kid(geometry, 'avLst'), 'gd')?.attrs.fmla)?.[1], 16667) / 100000, 0, 0.5),
+    fill: readFill(props, theme, styled('fillRef'), groupFill), ...readLine(ln, theme, styled('lnRef'), theme.lines[number(kid(style, 'lnRef')?.attrs.idx, 0) - 1]),
+    head: end('headEnd'), tail: end('tailEnd'),
+    text: readText(body, theme, baseFont(theme, fontRef?.attrs.idx === 'major' ? 'mj' : 'mn', 18, shapeColor(fontRef, theme.colors) ?? '#000000')),
+    valign: { ctr: 'center', b: 'bottom' }[box.anchor] ?? 'top', wrap: box.wrap !== 'none', clip: box.vertOverflow === 'clip',
+    inset: [emu(box.lIns, 91440), emu(box.tIns, 45720), emu(box.rIns, 91440), emu(box.bIns, 45720)]
+  }
+}
+
+/** Gives the members of a group their box as fractions of the group's. A flipped group moves and flips them, but not their text. */
+function placeKids(members, { xfrm, flipH, flipV }) {
+  const pair = (node, name, a, b) => { const p = kid(node, name)?.attrs; return [number(p?.[a], 0), number(p?.[b], 0)] }
+  const [ox, oy] = pair(xfrm, 'chOff', 'x', 'y'), [ow, oh] = pair(xfrm, 'chExt', 'cx', 'cy')
+  const flip = (s, h, v) => {
+    if (h) s.flipH = !s.flipH
+    if (v) s.flipV = !s.flipV
+    if (h !== v) s.rotation = -s.rotation
+    for (const k of s.kids ?? []) { mirror(k, h, v); flip(k, h, v) }
+  }
+  const mirror = (s, h, v) => { const [x, y, w, t] = s.box; s.box = [h ? 1 - x - w : x, v ? 1 - y - t : y, w, t] }
+  for (const s of members) {
+    const [x, y] = pair(s.xfrm, 'off', 'x', 'y'), [w, h] = pair(s.xfrm, 'ext', 'cx', 'cy')
+    s.box = [(x - ox) / (ow || 1), (y - oy) / (oh || 1), w / (ow || 1), h / (oh || 1)]
+    mirror(s, flipH, flipV)
+    if (flipH || flipV) flip(s, flipH, flipV)
+  }
+  return members
+}
+
+/** Everything in a drawing part, back to front, each with its cell anchor (from, and to or size). */
+export function readDrawing(root, theme) {
+  const corner = node => {
+    const get = (name, max) => clamp(Math.trunc(number(kid(node, name)?.text, 0)), 0, max)
+    return { c: get('col', 16383), dx: emu(get('colOff', 1e9)), r: get('row', 1048575), dy: emu(get('rowOff', 1e9)) }
+  }
+  return unwrap(root).flatMap(anchor => {
+    if (!anchor.name.endsWith('Anchor')) return []
+    const node = unwrap(anchor).find(k => OBJECTS.includes(k.name)), shape = node && readShape(node, theme, null)
+    if (!shape) return []
+    const from = kid(anchor, 'from'), to = kid(anchor, 'to'), pos = kid(anchor, 'pos')?.attrs, ext = kid(anchor, 'ext')?.attrs
+    if (from && to) return [{ ...shape, from: corner(from), to: corner(to) }]
+    if (!ext || !(from || pos)) return []
+    const size = [clamp(emu(ext.cx), 0, 1e5), clamp(emu(ext.cy), 0, 1e5)]
+    return [{ ...shape, from: from ? corner(from) : { c: 0, dx: 0, r: 0, dy: 0 }, shift: pos ? [clamp(emu(pos.x), 0, 1e5), clamp(emu(pos.y), 0, 1e5)] : [0, 0], size }]
+  })
+}
+
+/** [width, height] of a PNG, JPEG or GIF, or null for anything else. */
+export function imageSize(b) {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength), n = b.length
+  if (n > 24 && v.getUint32(0) === 0x89504e47) return [v.getUint32(16), v.getUint32(20)]
+  if (n > 10 && v.getUint32(0) === 0x47494638) return [v.getUint16(6, true), v.getUint16(8, true)]
+  if (n > 4 && v.getUint16(0) === 0xffd8) {
+    for (let p = 2; p + 9 < n && b[p] === 0xff; p += b[p + 1] === 0xff ? 1 : 2 + v.getUint16(p + 2)) {
+      if (b[p + 1] >= 0xc0 && b[p + 1] <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(b[p + 1])) return [v.getUint16(p + 7), v.getUint16(p + 5)]
+    }
+  }
+  return null
+}
+
+/** The shapes and all members of their groups. */
+export const allShapes = shapes => shapes.flatMap(s => [s, ...allShapes(s.kids ?? [])])
+
+// ---- Drawing ----
+
+// Dash lengths of DrawingML presets, in line widths.
+const DASH = { sysDot: [1, 1], sysDash: [3, 1], dot: [1, 3], dash: [4, 3], lgDash: [8, 3], dashDot: [4, 3, 1, 3], sysDashDot: [3, 1, 1, 1], lgDashDot: [8, 3, 1, 3], lgDashDotDot: [8, 3, 1, 3, 1, 3], sysDashDotDot: [3, 1, 1, 1, 1, 1] }
+
+/** Strokes the current path; nothing without a colour or width. */
+export function stroke(ctx, { line, lineWidth, dash }) {
+  if (!line || !lineWidth) return
+  ctx.strokeStyle = line
+  ctx.lineWidth = lineWidth
+  ctx.setLineDash((DASH[dash] ?? []).map(n => n * lineWidth))
+  ctx.stroke()
+  ctx.setLineDash([])
+}
+
+export function drawShape(ctx, s, x, y, w, h) {
+  // The cell anchor of a shape turned by about 90 degrees holds the turned box; inside a group it is the unturned one.
+  if (!s.box && Math.abs(Math.sin(s.rotation * Math.PI / 180)) > Math.SQRT1_2) [x, y, w, h] = [x + (w - h) / 2, y + (h - w) / 2, h, w]
+  ctx.save()
+  ctx.translate(x + w / 2, y + h / 2)
+  ctx.rotate(s.rotation * Math.PI / 180)
+  ctx.translate(-w / 2, -h / 2)
+  if (s.kind === 'group') for (const k of s.kids) drawShape(ctx, k, k.box[0] * w, k.box[1] * h, k.box[2] * w, k.box[3] * h)
+  else if (s.kind === 'chart') { if (s.model) drawChart(ctx, s.model, w, h) }
+  else if (s.kind === 'line') drawConnector(ctx, s, w, h)
+  else {
+    // ponytail: rectangles, rounded rectangles and ellipses; any other outline becomes its bounding box
+    const radius = s.kind === 'roundRect' ? Math.min(w, h) * s.radius : 0
+    ctx.beginPath()
+    if (s.kind === 'ellipse') ctx.ellipse(w / 2, h / 2, w / 2, h / 2, 0, 0, 2 * Math.PI)
+    else ctx.roundRect(0, 0, w, h, radius)
+    if (s.fill) { ctx.fillStyle = s.fill; ctx.fill() }
+    if (s.image) {
+      const [l, t, r, b] = s.crop, { width, height } = s.image
+      ctx.save()
+      ctx.clip()
+      ctx.translate(s.flipH ? w : 0, s.flipV ? h : 0)
+      ctx.scale(s.flipH ? -1 : 1, s.flipV ? -1 : 1)
+      if (l + r < 1 && t + b < 1) ctx.drawImage(s.image, l * width, t * height, (1 - l - r) * width, (1 - t - b) * height, 0, 0, w, h)
+      ctx.restore()
+    }
+    stroke(ctx, s)
+    if (s.text.length) drawTextBox(ctx, s, w, h, s.kind === 'ellipse' ? [w * 0.1464, h * 0.1464] : [radius * 0.2929, radius * 0.2929])
+  }
+  ctx.restore()
+}
+
+// ponytail: bent and curved connectors are drawn straight, and every arrowhead as a medium triangle
+function drawConnector(ctx, s, w, h) {
+  const { flipH, flipV, line, lineWidth, head, tail } = s
+  if (!line || !lineWidth) return
+  const a = [flipH ? w : 0, flipV ? h : 0], b = [w - a[0], h - a[1]], length = Math.hypot(w, h)
+  if (!length) return
+  const u = [(b[0] - a[0]) / length, (b[1] - a[1]) / length], size = Math.min(length, 3 * Math.max(lineWidth, 8 / 3))
+  const along = ([px, py], d, side = 0) => [px + u[0] * d - u[1] * side, py + u[1] * d + u[0] * side]
+  ctx.beginPath()
+  ctx.moveTo(...along(a, head ? size / 2 : 0)) // stop inside the arrowhead, so that its tip stays sharp
+  ctx.lineTo(...along(b, tail ? -size / 2 : 0))
+  stroke(ctx, s)
+  ctx.fillStyle = line
+  for (const [on, tip, d] of [[head, a, size], [tail, b, -size]]) {
+    if (!on) continue
+    ctx.beginPath()
+    ctx.moveTo(...tip)
+    ctx.lineTo(...along(tip, d, size / 2))
+    ctx.lineTo(...along(tip, d, -size / 2))
+    ctx.fill()
+  }
+}
+
+/** Breaks paragraphs into lines: [{ align, width, height, font, parts: [{ font, text, x }] }] */
+export function layoutText(ctx, text, inner, wrap = true) {
+  const lines = []
+  for (const { align, runs } of text) {
+    let line
+    const start = () => lines.push(line = { align, width: 0, parts: [], fonts: [] })
+    start()
+    for (const { font, text } of runs) {
+      ctx.font = cssFont(font)
+      line.fonts.push(font)
+      const add = piece => {
+        const width = ctx.measureText(piece).width
+        if (wrap && line.width && line.width + ctx.measureText(piece.trimEnd()).width > inner) {
+          start()
+          line.fonts.push(font)
+          if (!piece.trim()) return
+        }
+        if (line.parts.at(-1)?.font === font) line.parts.at(-1).text += piece
+        else line.parts.push({ font, text: piece, x: line.width })
+        line.width += width
+      }
+      for (const [unit] of text.matchAll(UNITS)) {
+        if (wrap && ctx.measureText(unit).width > inner) for (const ch of unit) add(ch)
+        else add(unit)
+      }
+    }
+  }
+  for (const line of lines) {
+    line.font = line.fonts.reduce((a, b) => lineHeight(b) > lineHeight(a) ? b : a)
+    line.height = lineHeight(line.font)
+  }
+  return lines
+}
+
+export function drawTextBox(ctx, { text, inset, wrap, valign, clip }, w, h, [padX, padY] = [0, 0]) {
+  const left = inset[0] + padX, top = inset[1] + padY, inner = Math.max(1, w - left - inset[2] - padX)
+  const lines = layoutText(ctx, text, inner, wrap)
+  const total = lines.reduce((sum, l) => sum + l.height, 0), room = h - top - inset[3] - padY
+  let y = top + (valign === 'center' ? (room - total) / 2 : valign === 'bottom' ? room - total : 0)
+  if (clip) {
+    ctx.beginPath()
+    ctx.rect(0, 0, w, h)
+    ctx.clip()
+  }
+  ctx.textAlign = 'left'
+  for (const { align, width, parts, font, height } of lines) {
+    ctx.font = cssFont(font)
+    const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } = ctx.measureText('0')
+    const base = y + (height - ascent - descent) / 2 + ascent
+    const x = left + (align === 'center' ? (inner - width) / 2 : align === 'right' ? inner - width : 0)
+    for (const part of parts) {
+      ctx.font = cssFont(part.font)
+      ctx.fillStyle = part.font.color
+      ctx.fillText(part.text, x + part.x, base)
+      drawLines(ctx, part.font, x + part.x, base, ctx.measureText(part.text).width)
+    }
+    y += height
+  }
+}

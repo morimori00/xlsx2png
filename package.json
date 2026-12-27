@@ -6,7 +6,7 @@
   "exports": "./src/index.js",
   "files": ["src"],
   "sideEffects": false,
-  "scripts": { "test": "node --test" },
+  "scripts": { "test": "node --test test/*.test.js" },
   "engines": { "node": ">=21.2" },
   "license": "MIT",
   "peerDependencies": { "@napi-rs/canvas": ">=0.1.60" },

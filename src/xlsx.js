@@ -1,0 +1,375 @@
+import { readChart, uncached } from './chart.js'
+import { applyTint } from './color.js'
+import { applyRules, formulaTexts, readRules } from './conditional.js'
+import { allShapes, readDrawing, readTheme } from './drawing.js'
+import { digitWidth } from './fonts.js'
+import { builtinFormats, formatValue, general } from './format.js'
+import { CellError, parseRange } from './formula.js'
+import { flag, isOn, kid, kids, number, parseXml } from './xml.js'
+
+const MAX_PART = 256 * 1024 * 1024
+
+// ---- ZIP ----
+
+async function openZip(data) {
+  const bytes = data instanceof Blob ? new Uint8Array(await data.arrayBuffer())
+    : ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+    : new Uint8Array(data)
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  if (bytes.length > 8 && view.getUint32(0) === 0xd0cf11e0) {
+    throw new Error('Legacy .xls or password-protected workbooks are not supported; save as an unprotected .xlsx')
+  }
+  let end = bytes.length - 22
+  const lowest = Math.max(0, end - 65535)
+  while (end >= lowest && view.getUint32(end, true) !== 0x06054b50) end--
+  if (end < lowest) throw new Error('Not an .xlsx file (no ZIP directory found)')
+
+  const entries = new Map(), decoder = new TextDecoder()
+  let p = view.getUint32(end + 16, true)
+  for (let n = view.getUint16(end + 10, true); n > 0; n--) {
+    if (p + 46 > bytes.length || view.getUint32(p, true) !== 0x02014b50) throw new Error('Corrupt .xlsx file (bad ZIP directory)')
+    const nameLength = view.getUint16(p + 28, true)
+    const name = decoder.decode(bytes.subarray(p + 46, p + 46 + nameLength))
+    entries.set(name.replaceAll('\\', '/').replace(/^\//, '').toLowerCase(), {
+      method: view.getUint16(p + 10, true), size: view.getUint32(p + 20, true), offset: view.getUint32(p + 42, true)
+    })
+    p += 46 + nameLength + view.getUint16(p + 30, true) + view.getUint16(p + 32, true)
+  }
+
+  /** Text (or bytes) of a part, or null if the archive has no such part. */
+  return async (path, binary = false) => {
+    const e = entries.get(path.toLowerCase())
+    if (!e) return null
+    if (e.offset + 30 > bytes.length) throw new Error(`Corrupt .xlsx file (${path})`)
+    const start = e.offset + 30 + view.getUint16(e.offset + 26, true) + view.getUint16(e.offset + 28, true)
+    const raw = bytes.subarray(start, start + e.size)
+    if (e.method !== 0 && e.method !== 8) throw new Error(`Unsupported ZIP compression in ${path}`)
+    let stream = new Blob([raw]).stream()
+    if (e.method === 8) stream = stream.pipeThrough(new DecompressionStream('deflate-raw'))
+    const text = new TextDecoder(), reader = stream.getReader()
+    const chunks = []
+    let out = '', total = 0
+    try {
+      for (let r; !(r = await reader.read()).done;) {
+        if ((total += r.value.length) > MAX_PART) break
+        if (binary) chunks.push(r.value)
+        else out += text.decode(r.value, { stream: true })
+      }
+    } catch (cause) {
+      throw new Error(`Corrupt .xlsx file (${path})`, { cause })
+    }
+    if (total > MAX_PART) {
+      reader.cancel().catch(() => {})
+      throw new Error(`${path} is too large`)
+    }
+    return binary ? new Uint8Array(await new Blob(chunks).arrayBuffer()) : out + text.decode()
+  }
+}
+
+const unescape = s => s.replace(/_x([\da-f]{4})_/gi, (_, h) => String.fromCharCode(parseInt(h, 16))).replace(/\r\n?/g, '\n')
+/** Text of <si>/<is>: its <t> plus those of the <r> runs; <rPh> (furigana) is skipped. */
+const richText = node => unescape((node?.kids ?? []).map(k =>
+  k.name === 't' ? k.text : k.name === 'r' ? kids(k, 't').map(t => t.text).join('') : '').join(''))
+
+// ---- Relationships ----
+
+function resolvePath(base, target) {
+  const out = target.startsWith('/') ? [] : base.split('/').slice(0, -1)
+  for (const part of target.split('/')) {
+    if (part === '..') out.pop()
+    else if (part && part !== '.') out.push(part)
+  }
+  return out.join('/')
+}
+
+/** Relationships of a part: [{ id, type (last URL segment), path }] */
+async function relations(read, part) {
+  const cut = part.lastIndexOf('/') + 1
+  const xml = await read(`${part.slice(0, cut)}_rels/${part.slice(cut)}.rels`)
+  return kids(xml && parseXml(xml), 'Relationship').filter(r => r.attrs.TargetMode !== 'External').map(({ attrs }) => ({
+    id: attrs.Id, type: (attrs.Type ?? '').split('/').at(-1), path: resolvePath(part, attrs.Target ?? '')
+  }))
+}
+
+// ---- Styles ----
+
+const BASIC = '000000 FFFFFF FF0000 00FF00 0000FF FFFF00 FF00FF 00FFFF'
+const PALETTE = `${BASIC} ${BASIC} 800000 008000 000080 808000 800080 008080 C0C0C0 808080 9999FF 993366 FFFFCC CCFFFF 660066 FF8080
+ 0066CC CCCCFF 000080 FF00FF FFFF00 00FFFF 800080 800000 008080 0000FF 00CCFF CCFFFF CCFFCC FFFF99 99CCFF FF99CC CC99FF FFCC99
+ 3366FF 33CCCC 99CC00 FFCC00 FF9900 FF6600 666699 969696 003366 339966 003300 333300 993300 993366 333399 333333 000000 FFFFFF`.split(/\s+/)
+
+function readStyles(root, theme) {
+  const custom = kids(kid(kid(root, 'colors'), 'indexedColors'), 'rgbColor').map(c => c.attrs.rgb?.slice(-6))
+  const color = node => {
+    const a = node?.attrs
+    if (!a || isOn(a.auto)) return null
+    const hex = a.rgb?.slice(-6) ?? (a.theme !== undefined ? theme[a.theme] : custom[a.indexed] ?? PALETTE[a.indexed])
+    if (!/^[\da-f]{6}$/i.test(hex ?? '')) return null
+    return '#' + (number(a.tint, 0) ? applyTint(hex, +a.tint) : hex).toLowerCase()
+  }
+
+  const fonts = kids(kid(root, 'fonts'), 'font').map(f => ({
+    name: kid(f, 'name')?.attrs.val ?? 'Calibri', size: Math.min(409, number(kid(f, 'sz')?.attrs.val, 11)) || 11,
+    bold: flag(f, 'b'), italic: flag(f, 'i'), strike: flag(f, 'strike'),
+    underline: !!kid(f, 'u') && kid(f, 'u').attrs.val !== 'none', color: color(kid(f, 'color')) ?? '#000000'
+  }))
+  if (!fonts.length) fonts.push({ name: 'Calibri', size: 11, bold: false, italic: false, strike: false, underline: false, color: '#000000' })
+  const fills = kids(kid(root, 'fills'), 'fill').map(f => {
+    const pattern = kid(f, 'patternFill')
+    if (!pattern) return color(kid(kid(kid(f, 'gradientFill'), 'stop'), 'color'))
+    const type = pattern.attrs.patternType ?? 'none'
+    if (type === 'none') return null
+    const fg = color(kid(pattern, 'fgColor')), bg = color(kid(pattern, 'bgColor'))
+    return type === 'solid' ? fg : bg ?? fg
+  })
+  const readBorder = b => {
+    const side = (...names) => {
+      const s = names.map(n => kid(b, n)).find(Boolean), style = s?.attrs.style
+      return style && style !== 'none' ? { style, color: color(kid(s, 'color')) ?? '#000000' } : null
+    }
+    return { left: side('left', 'start'), right: side('right', 'end'), top: side('top'), bottom: side('bottom') }
+  }
+  const borders = kids(kid(root, 'borders'), 'border').map(readBorder)
+  const codes = { ...builtinFormats }
+  for (const { attrs } of kids(kid(root, 'numFmts'), 'numFmt')) codes[attrs.numFmtId] = attrs.formatCode
+
+  const xfs = kids(kid(root, 'cellXfs'), 'xf').map(xf => {
+    const { fontId, fillId, borderId, numFmtId } = xf.attrs, a = kid(xf, 'alignment')?.attrs ?? {}
+    return {
+      code: codes[numFmtId] ?? 'General',
+      style: {
+        font: fonts[fontId] ?? fonts[0], fill: fills[fillId] ?? null,
+        border: borders[borderId] ?? { left: null, right: null, top: null, bottom: null },
+        align: { h: a.horizontal ?? 'general', v: a.vertical ?? 'bottom', wrap: isOn(a.wrapText), indent: number(a.indent, 0) }
+      }
+    }
+  })
+  if (!xfs.length) {
+    xfs.push({ code: 'General', style: { font: fonts[0], fill: null, border: { left: null, right: null, top: null, bottom: null }, align: { h: 'general', v: 'bottom', wrap: false, indent: 0 } } })
+  }
+  /** The part of a cell style that a conditional format changes. */
+  const readDxf = node => {
+    const f = kid(node, 'font'), pattern = kid(kid(node, 'fill'), 'patternFill'), font = {}, border = {}
+    for (const [key, tag] of [['bold', 'b'], ['italic', 'i'], ['strike', 'strike']]) if (kid(f, tag)) font[key] = flag(f, tag)
+    if (kid(f, 'u')) font.underline = kid(f, 'u').attrs.val !== 'none'
+    if (color(kid(f, 'color'))) font.color = color(kid(f, 'color'))
+    for (const [side, line] of Object.entries(readBorder(kid(node, 'border')))) if (line) border[side] = line
+    // Unlike in cells, a solid fill has its colour in bgColor here.
+    const fill = pattern && pattern.attrs.patternType !== 'none' ? color(kid(pattern, 'bgColor')) ?? color(kid(pattern, 'fgColor')) : null
+    return { font, border, fill: fill ?? undefined, code: kid(node, 'numFmt')?.attrs.formatCode }
+  }
+  return { xfs, digitWidth: digitWidth(fonts[0]), color, readDxf, dxfs: kids(kid(root, 'dxfs'), 'dxf').map(readDxf) }
+}
+
+// ---- Sheet ----
+
+function parseRef(ref) {
+  const m = /^\$?([A-Z]{1,3})\$?(\d{1,7})$/i.exec(ref ?? '')
+  if (!m) return null
+  const c = [...m[1].toUpperCase()].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1, r = m[2] - 1
+  return r >= 0 && r < 1048576 && c < 16384 ? { r, c } : null
+}
+
+function readSheet(xml, { xfs, digitWidth }, strings, date1904, shapes) {
+  const cells = [], blockers = [], rowInfo = new Map()
+  let row = -1
+  const root = parseXml(xml, 'row', node => {
+    row = Math.min(1048575, Math.max(0, number(node.attrs.r, row + 2) - 1)) | 0
+    rowInfo.set(row, node.attrs)
+    let col = -1
+    for (const c of kids(node, 'c')) {
+      col = parseRef(c.attrs.r)?.c ?? col + 1
+      const { code, style } = xfs[c.attrs.s] ?? xfs[0]
+      const cell = { r: row, c: col, ...readValue(c, code, strings, date1904), style }
+      if (col >= 16384) continue
+      if (cell.text || style.fill || Object.values(style.border).some(Boolean)) cells.push(cell)
+      // A formula giving "" looks empty but still stops text overflowing from its neighbours.
+      if (!cell.text && kid(c, 'f')) blockers.push(cell)
+    }
+  })
+
+  let lastRow = 0, lastCol = 0
+  for (const { r, c } of cells) { lastRow = Math.max(lastRow, r); lastCol = Math.max(lastCol, c) }
+  const merges = kids(kid(root, 'mergeCells'), 'mergeCell').flatMap(({ attrs }) => {
+    const [a, b] = (attrs.ref ?? '').split(':').map(parseRef)
+    if (!a || !b || a.r > lastRow || a.c > lastCol) return []
+    return [{ r: Math.min(a.r, b.r), c: Math.min(a.c, b.c), r2: Math.max(a.r, b.r), c2: Math.max(a.c, b.c) }]
+  })
+  if (cells.length) for (const m of merges) { lastRow = Math.max(lastRow, m.r2); lastCol = Math.max(lastCol, m.c2) }
+  const format = kid(root, 'sheetFormatPr')?.attrs ?? {}
+  const width = w => Math.trunc((256 * w + Math.trunc(128 / digitWidth)) / 256 * digitWidth)
+  // Without an explicit default, Excel rounds "8 digits + 5px padding" up to a multiple of 8 px.
+  const defaultWidth = format.defaultColWidth !== undefined ? width(number(format.defaultColWidth, 9))
+    : Math.ceil((number(format.baseColWidth, 8) * digitWidth + 5) / 8) * 8
+  const widths = Array(16384).fill(defaultWidth)
+  for (const { attrs } of kids(kid(root, 'cols'), 'col')) {
+    const px = isOn(attrs.hidden) ? 0 : attrs.width === undefined ? defaultWidth : Math.min(2000, Math.max(0, width(number(attrs.width, 9))))
+    for (let c = Math.max(1, number(attrs.min, 1)); c <= Math.min(widths.length, number(attrs.max, 0)); c++) widths[c - 1] = px
+  }
+  const height = pt => Math.min(546, Math.max(0, Math.round(pt * 96 / 72)))
+  const defaultHeight = isOn(format.zeroHeight) ? 0 : height(number(format.defaultRowHeight, 15))
+  const heightOf = r => {
+    const a = rowInfo.get(r), ht = number(a?.ht)
+    return a && isOn(a.hidden) ? 0 : ht !== undefined ? height(ht) : a && !defaultHeight ? 20 : defaultHeight
+  }
+  /** Last index reached by `length` px from the start of index i; a shape ending exactly on an edge does not need the next one. */
+  const reach = (i, length, size, limit) => { while (length > size(i) && i < limit) length -= size(i++); return i }
+  for (const { from, to, shift, size } of shapes) {
+    lastRow = Math.max(lastRow, from.r, to ? to.r - !to.dy : reach(from.r, from.dy + shift[1] + size[1], heightOf, 1048575))
+    lastCol = Math.max(lastCol, from.c, to ? to.c - !to.dx : reach(from.c, from.dx + shift[0] + size[0], c => widths[c], 16383))
+  }
+
+  const rows = [], autoRows = []
+  for (let r = 0; r <= lastRow; r++) {
+    rows.push(heightOf(r))
+    autoRows.push(number(rowInfo.get(r)?.ht) === undefined && rows[r] > 0)
+  }
+  return {
+    root, cols: widths.slice(0, lastCol + 1), rows, autoRows, cells, merges, shapes, blockers: blockers.map(({ r, c }) => ({ r, c })), defaultCol: defaultWidth, plain: xfs[0].style,
+    showGrid: isOn(kid(kid(root, 'sheetViews'), 'sheetView')?.attrs.showGridLines ?? '1')
+  }
+}
+
+/** Stored value of a cell: number, string, boolean, CellError, or null when empty. */
+function rawValue(c, strings, date1904) {
+  const t = c.attrs.t ?? 'n'
+  if (t === 'inlineStr') return richText(kid(c, 'is'))
+  const v = kid(c, 'v')?.text
+  if (v === undefined || (v === '' && t !== 'str')) return null
+  if (t === 's') return strings[v] ?? ''
+  if (t === 'str') return unescape(v)
+  if (t === 'b') return isOn(v)
+  if (t === 'e') return new CellError(v)
+  const n = t === 'd' ? Date.parse(/T/.test(v) ? v.replace(/Z?$/, 'Z') : v) / 864e5 + 25569 - (date1904 ? 1462 : 0) : +v
+  return Number.isFinite(n) ? n : v
+}
+
+function readValue(c, code, strings, date1904) {
+  const v = rawValue(c, strings, date1904)
+  if (v === null) return { type: 's', text: '' }
+  if (typeof v === 'boolean') return { type: 'b', text: v ? 'TRUE' : 'FALSE' }
+  if (v instanceof CellError) return { type: 'e', text: v.code }
+  if (typeof v === 'string') return { type: 's', text: formatValue(v, code) }
+  // `value` lets the renderer round General numbers to the column width, as Excel does.
+  return /^general$/i.test(code) ? { type: 'n', text: general(v), value: v } : { type: 'n', text: formatValue(v, code, date1904) }
+}
+
+/** The stored values and number formats of a sheet, for conditional formats and charts. */
+function readValues(xml, { xfs }, strings, date1904) {
+  const map = new Map(), codes = new Map()
+  let row = -1, rows = 0, cols = 0
+  parseXml(xml, 'row', node => {
+    row = Math.min(1048575, Math.max(0, number(node.attrs.r, row + 2) - 1)) | 0
+    let col = -1
+    for (const c of kids(node, 'c')) {
+      col = parseRef(c.attrs.r)?.c ?? col + 1
+      const v = rawValue(c, strings, date1904), key = row * 16384 + col
+      if (v === null || col >= 16384) continue
+      map.set(key, v)
+      codes.set(key, xfs[c.attrs.s]?.code ?? 'General')
+      rows = Math.max(rows, row + 1)
+      cols = Math.max(cols, col + 1)
+    }
+  })
+  return { map, codes, rows, cols }
+}
+
+// ---- Workbook ----
+
+export async function readWorkbook(data) {
+  const read = await openZip(data)
+  const main = (await relations(read, '')).find(r => r.type === 'officeDocument')?.path ?? 'xl/workbook.xml'
+  if (/\.bin$/i.test(main)) throw new Error('.xlsb workbooks are not supported; save as .xlsx')
+  const xml = await read(main)
+  if (xml === null) throw new Error('Not an .xlsx file (no workbook inside)')
+  const workbook = parseXml(xml), rels = await relations(read, main)
+  const date1904 = isOn(kid(workbook, 'workbookPr')?.attrs.date1904)
+  const sheets = kids(kid(workbook, 'sheets'), 'sheet').flatMap(({ attrs }) => {
+    const rel = rels.find(r => r.id === attrs.id)
+    return rel?.type === 'worksheet' ? [{ name: attrs.name ?? '', path: rel.path }] : []
+  })
+  const names = sheets.map(s => s.name)
+  const definedNames = kids(kid(workbook, 'definedNames'), 'definedName'), sheetIds = kids(kid(workbook, 'sheets'), 'sheet').map(s => s.attrs.name)
+  const part = async type => {
+    const path = rels.find(r => r.type === type)?.path
+    return path ? read(path) : null
+  }
+
+  return {
+    names,
+    async sheet(which) {
+      const target = typeof which === 'number' ? sheets[which] : sheets.find(s => s.name === which)
+      if (!target) throw new Error(`Sheet ${JSON.stringify(which)} not found. Available: ${names.map(n => JSON.stringify(n)).join(', ') || '(none)'}`)
+      const [sheetXml, stringsXml, stylesXml, themeXml] = await Promise.all([read(target.path), part('sharedStrings'), part('styles'), part('theme')])
+      if (sheetXml === null) throw new Error(`Corrupt .xlsx file (${target.path} is missing)`)
+      const strings = []
+      if (stringsXml) parseXml(stringsXml, 'si', si => strings.push(richText(si)))
+      const theme = readTheme(themeXml && parseXml(themeXml)), styles = readStyles(stylesXml && parseXml(stylesXml), theme.colors)
+      const warned = new Set(), warn = message => { if (!warned.has(message)) console.warn(`sheetshot: ${message}`); warned.add(message) }
+
+      const drawing = (await relations(read, target.path)).find(r => r.type === 'drawing')?.path, drawingXml = drawing && await read(drawing)
+      if (drawingXml) theme.excel2007 = /<AppVersion>12\./.test(await read('docProps/app.xml') ?? '')
+      const shapes = drawingXml ? readDrawing(parseXml(drawingXml), theme) : [], every = allShapes(shapes), charts = []
+      if (every.some(s => s.picture || s.chart)) {
+        const targets = await relations(read, drawing), loaded = new Map() // one picture is often used many times
+        for (const s of every) {
+          const path = targets.find(r => r.id === (s.picture ?? s.chart))?.path
+          if (s.chart && !/\/chart$/.test(s.uri ?? '')) warn('a chart of a newer kind (waterfall, treemap, ...) is not drawn')
+          else if (s.chart) { const chartXml = path && await read(path); if (chartXml) charts.push([s, parseXml(chartXml)]) }
+          if (!s.picture) continue
+          if (path && !loaded.has(path)) loaded.set(path, await read(path, true))
+          s.picture = loaded.get(path)
+        }
+      }
+
+      const sheet = readSheet(sheetXml, styles, strings, date1904, shapes), rules = readRules(sheet.root, styles.dxfs, styles.color, styles.readDxf)
+      delete sheet.root
+      const book = await makeBook(target, [...formulaTexts(rules), ...charts.flatMap(([, root]) => uncached(root))], rules.length > 0, xml => readValues(xml, styles, strings, date1904))
+      if (rules.length) applyRules(sheet, rules, book, target.name, warn)
+      for (const [s, root] of charts) s.model = readChart(root, theme, ref => cellsOf(ref, book), warn)
+      sheet.fonts = new Set([...sheet.cells.map(c => c.style.font.name), ...theme.fonts])
+      return sheet
+    }
+  }
+
+  /** What formulas can see: values of the sheets they name, and defined names. */
+  async function makeBook(target, texts, own, readValues) {
+    const names = new Map(), loaded = new Map(), exhausted = new Error('too much work')
+    for (const local of [false, true]) {
+      for (const { attrs, text } of definedNames) {
+        if (local ? sheetIds[attrs.localSheetId] === target.name : attrs.localSheetId === undefined) names.set((attrs.name ?? '').toLowerCase(), text)
+      }
+    }
+    const all = new Set(texts)
+    for (const text of all) for (const [name, formula] of names) if (text.toLowerCase().includes(name)) all.add(formula) // also visits what it adds
+    for (const s of sheets) {
+      const quoted = s.name.replaceAll("'", "''").toLowerCase()
+      if ((own && s === target) || [...all].some(t => t.toLowerCase().includes(`${quoted}!`) || t.toLowerCase().includes(`${quoted}'!`))) {
+        const sheetXml = await read(s.path)
+        if (sheetXml !== null) loaded.set(s.name.toLowerCase(), readValues(sheetXml))
+      }
+    }
+    let budget = 5e7 // cells looked at; far more than real workbooks need, but it ends hostile ones
+    return { names, date1904, cache: new Map(), exhausted, values: name => loaded.get(name.toLowerCase()), spend(n) { if ((budget -= n) < 0) throw exhausted } }
+  }
+}
+
+/** { values, codes } of the cells a chart reference such as Sheet1!$B$2:$B$9 names, or null. */
+function cellsOf(ref, book) {
+  const values = [], codes = []
+  for (const part of ref.replace(/^\(|\)$/g, '').match(/(?:'(?:[^']|'')*'|[^,'])+/g) ?? []) {
+    const [, sheet = '', cells] = /^(?:(.*)!)?(.*)$/s.exec(part), area = parseRange(cells)
+    if (!area) { const formula = book.names.get(cells.toLowerCase()); if (formula && formula !== ref && parseRange(formula.split('!').at(-1))) return cellsOf(formula, book); continue }
+    const data = book.values(sheet.replace(/^'|'$/g, '').replaceAll("''", "'"))
+    if (!data) continue
+    for (let r = area.r; r <= Math.min(area.r2, Math.max(data.rows - 1, area.r)); r++) {
+      for (let c = area.c; c <= Math.min(area.c2, Math.max(data.cols - 1, area.c)); c++) {
+        if (values.length >= 1e5) return { values, codes }
+        const v = data.map.get(r * 16384 + c) ?? null
+        values.push(v instanceof CellError ? null : v)
+        codes.push(data.codes.get(r * 16384 + c) ?? 'General')
+      }
+    }
+  }
+  return values.length ? { values, codes } : null
+}
