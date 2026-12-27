@@ -1,60 +1,87 @@
-# sheetshot
+# xlsx2png
 
-Excel（`.xlsx`）のシートをPNGまたはbase64の画像に変換する軽量JavaScriptライブラリです。ブラウザでは依存ゼロ、Nodeでは `@napi-rs/canvas` だけを使います。ファイルは外部に送信されません。
+[![npm](https://img.shields.io/npm/v/xlsx2png)](https://www.npmjs.com/package/xlsx2png) [![CI](https://github.com/morimori00/xlsx2png/actions/workflows/ci.yml/badge.svg)](https://github.com/morimori00/xlsx2png/actions/workflows/ci.yml)
 
-```js
-import { sheetNames, sheetToPng, sheetToBase64 } from 'sheetshot'
+Render Excel (`.xlsx`) sheets to PNG or base64, in Node and in the browser. No LibreOffice, no headless browser, no uploads: the file never leaves your process. [日本語](https://github.com/morimori00/xlsx2png/blob/main/README.ja.md)
 
-// ブラウザ（FileはそのままBlobとして渡せる）
-const file = input.files[0]
-img.src = 'data:image/png;base64,' + await sheetToBase64(file, { sheet: '見積書' })
+![Charts rendered by xlsx2png](https://raw.githubusercontent.com/morimori00/xlsx2png/main/docs/charts.png)
 
-// Node: npm install @napi-rs/canvas
-await writeFile('out.png', await sheetToPng(await readFile('book.xlsx'), { sheet: 0, scale: 2 }))
+## Install
+
+```sh
+npm install xlsx2png @napi-rs/canvas   # Node 21.2 or later
+npm install xlsx2png                   # browser only: no dependencies
 ```
 
-| 関数 | 戻り値 |
+## Use
+
+```js
+import { readFile, writeFile } from 'node:fs/promises'
+import { sheetNames, sheetToPng, sheetToBase64 } from 'xlsx2png'
+
+const file = await readFile('book.xlsx')
+console.log(await sheetNames(file)) // ['Summary', 'Data']
+await writeFile('out.png', await sheetToPng(file, { sheet: 'Summary', scale: 2 }))
+
+// Browser: pass the File from an <input> as it is
+img.src = 'data:image/png;base64,' + await sheetToBase64(input.files[0])
+```
+
+| Function | Returns |
 |---|---|
-| `sheetNames(data)` | シート名の配列 |
-| `sheetToPng(data, options?)` | PNGの `Uint8Array` |
-| `sheetToBase64(data, options?)` | base64文字列（`data:` 接頭辞なし） |
+| `sheetNames(data)` | `Promise<string[]>` |
+| `sheetToPng(data, options?)` | `Promise<Uint8Array>`, the PNG file |
+| `sheetToBase64(data, options?)` | `Promise<string>`, without a `data:` prefix |
 
-- `data`: `ArrayBuffer` / `Uint8Array` / `Blob`（`File`）
-- `options.sheet`: シート名または0始まりの番号。既定は `0`
-- `options.scale`: 拡大率。既定は `2`
+- `data`: `ArrayBuffer`, `Uint8Array` (so also `Buffer`) or `Blob` (so also `File`)
+- `options.sheet`: sheet name or 0-based index, default `0`
+- `options.scale`: pixel ratio, default `2`
 
-## 対応範囲
+Browsers need `OffscreenCanvas` and `DecompressionStream('deflate-raw')`.
 
-対応: 文字、数値と日付の表示形式（和暦を含む）、フォント、塗りつぶし、テーマ色、罫線、結合、折り返し、列幅と行の高さ、非表示の行と列、目盛線、図形（四角形、角丸、楕円、直線、矢印、テキストボックス、グループ）、貼り付けた画像（PNG、JPEG、GIF）、グラフ、条件付き書式。
+## What is drawn
 
-非対応: ウォーターフォールやツリーマップなど新しい種類のグラフ、等高線グラフ、EMF/WMF形式の画像、テーブルの縞模様、文字の回転、`.xls` / `.xlsb`、パスワード付きファイル。
+- **Cells**: number and date formats (Japanese eras included), fonts, fills, theme colours, borders, merged cells, wrapping, column widths, row heights, hidden rows and columns, gridlines
+- **Charts**: column, bar, line, area, pie, doughnut, scatter, bubble, radar, stock, and combinations with a second axis
+- **Conditional formatting**: values, formulas, text, dates, duplicates, top/bottom, averages, colour scales, data bars, icon sets
+- **Shapes and pictures**: rectangles, rounded rectangles, ellipses, lines, arrows, text boxes, groups; PNG, JPEG and GIF
 
-- グラフ: 棒、折れ線、面、円、ドーナツ、散布図、バブル、レーダー、株価、複合（第2軸）。3-D は平面で、補助円グラフ付きの円は普通の円で描きます。誤差範囲、データテーブル、線形以外の近似曲線は描きません。項目軸が複数段のときは最も内側の段だけを表示します。
-- 条件付き書式: 値、数式、文字列、日付、重複、上位/下位、平均、カラースケール、データバー、アイコン。数式はよく使う関数（`AND`、`COUNTIF`、`WEEKDAY`、`TODAY`、`VLOOKUP` など約110個）を計算します。`TODAY()` は変換した日の日付です。
-- 描けないグラフと計算できない条件は飛ばし、`console.warn` に `sheetshot: ...` と出します。
-- 上記以外の図形は外枠の四角形で、折れ線や曲線のコネクタは直線で描きます。影と縦書きは再現しません。
-- 数式は再計算せず、ファイルに保存済みの計算結果を表示します。結果が保存されていないセルは空になります。
-- 画像は1辺16384pxまでです。超える場合はエラーになるので `scale` を下げてください。
-- 動作環境: Node 21.2以上、または `OffscreenCanvas` と `DecompressionStream('deflate-raw')` があるブラウザ。
+## Limits
 
-## フォント
+- Not drawn: waterfall, treemap and the other chart types added in Excel 2016, surface charts, error bars, chart data tables, non-linear trendlines, EMF/WMF pictures, table styles, rotated cell text, shadows.
+- Simplified: 3-D charts are flat, pie-of-pie is a plain pie, other shapes become their bounding rectangle, curved connectors are straight.
+- Formulas are not recalculated. Cells show the result stored in the file, and are empty without one.
+- Conditional formats know about 110 functions. `TODAY()` is the day you render.
+- Chart types and conditions that cannot be handled are skipped with a `console.warn('xlsx2png: ...')`.
+- A side of the image can be at most 16384 px; larger sheets throw, so lower `scale`.
+- `.xls`, `.xlsb` and password-protected files are not supported.
 
-列幅、行の高さ、書体はWindows版Excelに合わせます。フォント自体は同梱していないので、次のものを使います。
+## Fonts
 
-| 環境 | 使うフォント |
+Column widths, row heights and typefaces follow Excel on Windows. No fonts are bundled:
+
+| Where | Fonts used |
 |---|---|
-| Mac + Node | Office for Macに同梱のWindows用フォント（游ゴシック、メイリオ、MS Pゴシック、Calibri、Aptosなど）を自動で読み込み |
-| Windows | OSとOfficeのフォント |
-| Linux、OfficeのないMac | 入っているフォント。なければ代替フォント |
-| ブラウザ | 見ている人のPCに入っているフォント |
+| macOS + Node | The Windows fonts inside Office for Mac, loaded automatically if it is installed |
+| Windows | Fonts of the system and Office |
+| Linux, macOS without Office | Installed fonts, or a substitute |
+| Browser | Fonts on the visitor's computer |
 
-Linuxなどで正規のフォントファイルがある場合は、変換前に登録します。
+A minimal Linux container has no fonts at all, and text would be missing. Install some, for example:
+
+```sh
+apt-get install -y fonts-crosextra-carlito fonts-liberation fonts-noto-cjk
+```
+
+or load your own before rendering:
 
 ```js
 import { GlobalFonts } from '@napi-rs/canvas'
 GlobalFonts.loadFontsFromDir('/path/to/fonts')
 ```
 
-文字の輪郭のにじませ方（ClearTypeなど）は再現しないため、Windowsの画面とピクセル単位では一致しません。
+Glyph smoothing (ClearType) is not imitated, so the result is not pixel-identical to a screenshot of Excel.
 
-開発: `npm install && npm test`
+## License
+
+[MIT](LICENSE)

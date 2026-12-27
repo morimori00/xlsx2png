@@ -1,4 +1,4 @@
-# sheetshot spec
+# xlsx2png spec
 
 Render one worksheet of an `.xlsx` file to a PNG (bytes or base64). Plain ES modules, no build step.
 Runs in browsers and Node >= 21.2. **No runtime dependencies**: unzip with
@@ -95,7 +95,7 @@ including the Japanese ids 27-36 and 50-58. An unsupported code falls back to Ge
   formats: cells give their stored values, nothing is recalculated. An unsupported formula throws an Error.
 - `readRules` reads the 2007 rules and the 2010 ones in `<extLst>`; `applyRules` works them into the cells: the first
   rule to set a property wins, `stopIfTrue` is respected. Work is limited by a budget of cells looked at.
-- What is skipped is reported once per sheet with `console.warn('sheetshot: ...')`.
+- What is skipped is reported once per sheet with `console.warn('xlsx2png: ...')`.
 
 ## `src/drawing.js`, `src/chart.js`
 

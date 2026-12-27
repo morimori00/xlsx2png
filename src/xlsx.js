@@ -305,7 +305,7 @@ export async function readWorkbook(data) {
       const strings = []
       if (stringsXml) parseXml(stringsXml, 'si', si => strings.push(richText(si)))
       const theme = readTheme(themeXml && parseXml(themeXml)), styles = readStyles(stylesXml && parseXml(stylesXml), theme.colors)
-      const warned = new Set(), warn = message => { if (!warned.has(message)) console.warn(`sheetshot: ${message}`); warned.add(message) }
+      const warned = new Set(), warn = message => { if (!warned.has(message)) console.warn(`xlsx2png: ${message}`); warned.add(message) }
 
       const drawing = (await relations(read, target.path)).find(r => r.type === 'drawing')?.path, drawingXml = drawing && await read(drawing)
       if (drawingXml) theme.excel2007 = /<AppVersion>12\./.test(await read('docProps/app.xml') ?? '')

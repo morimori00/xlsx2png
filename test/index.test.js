@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { loadImage } from '@napi-rs/canvas'
-import { sheetNames, sheetToBase64, sheetToPng } from 'sheetshot'
+import { sheetNames, sheetToBase64, sheetToPng } from 'xlsx2png'
 
 const file = await readFile(new URL('fixture.xlsx', import.meta.url))
 
