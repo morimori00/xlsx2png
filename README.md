@@ -4,7 +4,9 @@
 
 Render Excel (`.xlsx`) sheets to PNG or base64, in Node and in the browser. No LibreOffice, no headless browser, no uploads: the file never leaves your process. [日本語](https://github.com/morimori00/xlsx2png/blob/main/README.ja.md)
 
-![Charts rendered by xlsx2png](https://raw.githubusercontent.com/morimori00/xlsx2png/main/docs/charts.png)
+[Charts](#charts) · [Conditional formatting](#conditional-formatting) · [Shapes, groups and pictures](#shapes-groups-and-pictures) · [Cells](#cells) · [Japanese documents](#japanese-documents) · [Limits](#limits)
+
+![A schedule drawn with conditional formats, rendered by xlsx2png](https://raw.githubusercontent.com/morimori00/xlsx2png/main/docs/samples/gantt.png)
 
 ## Install
 
@@ -39,16 +41,47 @@ img.src = 'data:image/png;base64,' + await sheetToBase64(input.files[0])
 
 Browsers need `OffscreenCanvas` and `DecompressionStream('deflate-raw')`.
 
-## What is drawn
+## Gallery
 
-- **Cells**: number and date formats (Japanese eras included), fonts, fills, theme colours, borders, merged cells, wrapping, column widths, row heights, hidden rows and columns, gridlines
-- **Charts**: column, bar, line, area, pie, doughnut, scatter, bubble, radar, stock, and combinations with a second axis
-- **Conditional formatting**: values, formulas, text, dates, duplicates, top/bottom, averages, colour scales, data bars, icon sets
-- **Shapes and pictures**: rectangles, rounded rectangles, ellipses, lines, arrows, text boxes, groups; PNG, JPEG and GIF
+Every picture below is the unedited output of xlsx2png for the workbook linked next to it (rendered on macOS with the Office fonts). Download one, open it in Excel and compare.
+
+### Charts
+
+Column, bar, line, area, pie, doughnut, scatter, bubble, radar and stock charts; stacked and 100% variants; a second axis; data labels, legends, linear trendlines, date and logarithmic axes. [charts.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/charts.xlsx)
+
+![Twelve kinds of charts](https://raw.githubusercontent.com/morimori00/xlsx2png/main/docs/samples/charts.png)
+
+### Conditional formatting
+
+Comparisons, duplicates, top/bottom, averages, text, dates, colour scales, data bars, icon sets and formulas. [conditional.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/conditional.xlsx)
+
+![Conditional formats: highlights, colour scales, data bars, icon sets](https://raw.githubusercontent.com/morimori00/xlsx2png/main/docs/samples/conditional.png)
+
+Formulas can look at other cells and other sheets. In this schedule the bars, the weekends and the holidays (listed on a second sheet) are all conditional formats. [gantt.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/gantt.xlsx)
+
+![Gantt chart made with conditional formats](https://raw.githubusercontent.com/morimori00/xlsx2png/main/docs/samples/gantt.png)
+
+### Shapes, groups and pictures
+
+Rectangles, rounded rectangles, ellipses, lines, arrows and text boxes with their fills, outlines and dashes; groups, also nested, turned, flipped and scaled; PNG, JPEG and GIF pictures. [shapes.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/shapes.xlsx)
+
+![Shapes, grouped shapes and pictures](https://raw.githubusercontent.com/morimori00/xlsx2png/main/docs/samples/shapes.png)
+
+### Cells
+
+Number and date formats, fonts, fills, borders, alignment, indents, merged cells, wrapping, column widths and row heights, hidden rows and columns, gridlines, theme colours. [cells.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/cells.xlsx)
+
+![Number formats, fonts, borders, fills and merged cells](https://raw.githubusercontent.com/morimori00/xlsx2png/main/docs/samples/cells.png)
+
+### Japanese documents
+
+Japanese fonts, era dates (令和), weekdays, ▲ for negative numbers, and line breaking that keeps punctuation in place. [japanese.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/japanese.xlsx)
+
+![Japanese quotation](https://raw.githubusercontent.com/morimori00/xlsx2png/main/docs/samples/japanese.png)
 
 ## Limits
 
-- Not drawn: waterfall, treemap and the other chart types added in Excel 2016, surface charts, error bars, chart data tables, non-linear trendlines, EMF/WMF pictures, table styles, rotated cell text, shadows.
+- Not drawn: waterfall, treemap and the other chart types added in Excel 2016, surface charts, error bars, chart data tables, non-linear trendlines, EMF/WMF pictures, table styles, rotated cell text, shadows. A cell with several text styles is drawn in one style.
 - Simplified: 3-D charts are flat, pie-of-pie is a plain pie, other shapes become their bounding rectangle, curved connectors are straight.
 - Formulas are not recalculated. Cells show the result stored in the file, and are empty without one.
 - Conditional formats know about 110 functions. `TODAY()` is the day you render.

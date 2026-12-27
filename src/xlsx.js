@@ -3,7 +3,7 @@ import { applyTint } from './color.js'
 import { applyRules, formulaTexts, readRules } from './conditional.js'
 import { allShapes, readDrawing, readTheme } from './drawing.js'
 import { digitWidth } from './fonts.js'
-import { builtinFormats, formatValue, general } from './format.js'
+import { builtinFormats, formatColor, formatValue, general } from './format.js'
 import { CellError, parseRange } from './formula.js'
 import { flag, isOn, kid, kids, number, parseXml } from './xml.js'
 
@@ -179,8 +179,10 @@ function readSheet(xml, { xfs, digitWidth }, strings, date1904, shapes) {
     let col = -1
     for (const c of kids(node, 'c')) {
       col = parseRef(c.attrs.r)?.c ?? col + 1
-      const { code, style } = xfs[c.attrs.s] ?? xfs[0]
-      const cell = { r: row, c: col, ...readValue(c, code, strings, date1904), style }
+      let { code, style } = xfs[c.attrs.s] ?? xfs[0]
+      const value = readValue(c, code, strings, date1904), tint = value.type === 'n' && code.includes('[') && formatColor(rawValue(c, strings, date1904), code)
+      if (tint) style = { ...style, font: { ...style.font, color: '#' + PALETTE[tint + 7].toLowerCase() } }
+      const cell = { r: row, c: col, ...value, style }
       if (col >= 16384) continue
       if (cell.text || style.fill || Object.values(style.border).some(Boolean)) cells.push(cell)
       // A formula giving "" looks empty but still stops text overflowing from its neighbours.

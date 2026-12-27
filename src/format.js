@@ -92,6 +92,13 @@ function pick(v, sections) {
   return [v === 0 && s.length > 2 ? s[2] : s[0], v]
 }
 
+const COLORS = ['black', 'white', 'red', 'green', 'blue', 'yellow', 'magenta', 'cyan']
+/** Number 1-56 of the colour that a format code such as "0;[Red]-0" gives to a number, or 0. */
+export function formatColor(value, code) {
+  const [, name, n] = /\[(?:(black|white|red|green|blue|yellow|magenta|cyan)|color\s*(\d+))\]/i.exec(pick(value, splitSections(code))[0]) ?? []
+  return name ? COLORS.indexOf(name.toLowerCase()) + 1 : n <= 56 ? +n : 0
+}
+
 /** Formats a cell value with an Excel number format code. Never throws; unsupported codes fall back to General. */
 export function formatValue(value, code, date1904 = false) {
   const sections = splitSections(code || 'General')

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { formatValue, builtinFormats } from '../src/format.js'
+import { formatColor, formatValue, builtinFormats } from '../src/format.js'
 
 const cases = {
   numbers: [
@@ -38,4 +38,9 @@ test('never throws', () => {
   for (const code of ['"', '\\', '[', '/', '?/', 'E+', '0E+', '0.0.0', ',,', '%', '0/0', '#/0', '[h', '.', 'aaa', '😀0']) {
     for (const v of [0, -1.5, 1e300, 5e-324, NaN, Infinity, 'x']) assert.equal(typeof formatValue(v, code), 'string', code)
   }
+})
+
+test('colours in format codes', () => {
+  const cases = [[-1, '0;[Red]-0', 3], [1, '0;[Red]-0', 0], [-1, '#,##0;[RED](#,##0)', 3], [5, '[Color10]0;[Blue]-0', 10], [95, '[Green][>=90]0;[Magenta]0', 4], [1, '[Green][>=90]0;[Magenta]0', 7], [1.5, '[h]:mm', 0], [1, '[$¥-411]#,##0', 0], [1, '[Color99]0', 0]]
+  for (const [value, code, want] of cases) assert.equal(formatColor(value, code), want, code)
 })
