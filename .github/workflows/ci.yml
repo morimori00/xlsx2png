@@ -18,5 +18,8 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ matrix.node }}
+      - name: Fonts for the tests, Japanese included
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends fonts-crosextra-carlito fonts-liberation fonts-noto-cjk
       - run: npm ci
       - run: npm test

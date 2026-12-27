@@ -18,6 +18,8 @@ jobs:
           package-manager-cache: false
       - name: The tag must match the version in package.json
         run: test "$GITHUB_REF_NAME" = "v$(node -p 'require("./package.json").version')"
+      - name: Fonts for the tests, Japanese included
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends fonts-crosextra-carlito fonts-liberation fonts-noto-cjk
       - run: npm ci
       - run: npm test
       - run: npm publish
