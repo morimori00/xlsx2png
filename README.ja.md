@@ -45,9 +45,15 @@ await writeFile('out.png', await sheetToPng(await readFile('book.xlsx'), { sheet
 
 ![条件付き書式の工程表](https://raw.githubusercontent.com/morimori00/xlsx2png/main/docs/samples/gantt.png)
 
+### テーブル
+
+「テーブルとして書式設定」の組み込みスタイル60種と独自スタイル。見出し行、集計行、縞模様（行・列）、最初と最後の列の強調に対応します。[tables.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/tables.xlsx)
+
+![6種類のテーブル](https://raw.githubusercontent.com/morimori00/xlsx2png/main/docs/samples/tables.png)
+
 ### 図形、グループ、画像
 
-四角形、角丸、楕円、直線、矢印、テキストボックス。グループは入れ子、回転、反転、拡大縮小に対応します。画像はPNG、JPEG、GIFです。[shapes.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/shapes.xlsx)
+四角形、角丸、楕円、直線、矢印、テキストボックス。グループは入れ子、回転、反転、拡大縮小に対応します。画像はPNG、JPEG、GIFです。図形内の文字は、禁則処理も含めてExcelと同じ位置で折り返します。[shapes.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/shapes.xlsx)
 
 ![図形、グループ、画像](https://raw.githubusercontent.com/morimori00/xlsx2png/main/docs/samples/shapes.png)
 
@@ -65,7 +71,7 @@ await writeFile('out.png', await sheetToPng(await readFile('book.xlsx'), { sheet
 
 ## 制限
 
-非対応: ウォーターフォールやツリーマップなど新しい種類のグラフ、等高線グラフ、EMF/WMF形式の画像、テーブルの縞模様、文字の回転、セル内の一部だけ変えた書式（1つの書式で描きます）、`.xls` / `.xlsb`、パスワード付きファイル。
+非対応: ウォーターフォールやツリーマップなど新しい種類のグラフ、等高線グラフ、EMF/WMF形式の画像、ピボットテーブルのスタイル、フィルターのボタン、文字の回転、セル内の一部だけ変えた書式（1つの書式で描きます）、`.xls` / `.xlsb`、パスワード付きファイル。
 
 - グラフ: 棒、折れ線、面、円、ドーナツ、散布図、バブル、レーダー、株価、複合（第2軸）。3-D は平面で、補助円グラフ付きの円は普通の円で描きます。誤差範囲、データテーブル、線形以外の近似曲線は描きません。項目軸が複数段のときは最も内側の段だけを表示します。
 - 条件付き書式: 値、数式、文字列、日付、重複、上位/下位、平均、カラースケール、データバー、アイコン。数式はよく使う関数（`AND`、`COUNTIF`、`WEEKDAY`、`TODAY`、`VLOOKUP` など約110個）を計算します。`TODAY()` は変換した日の日付です。

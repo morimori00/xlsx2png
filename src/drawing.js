@@ -1,6 +1,6 @@
 import { drawChart } from './chart.js'
 import { shapeColor, themeColors } from './color.js'
-import { lineHeight } from './fonts.js'
+import { shapeLineHeight } from './fonts.js'
 import { cssFont, drawLines, UNITS } from './text.js'
 import { isOn, kid, kids, number } from './xml.js'
 
@@ -55,8 +55,10 @@ export const baseFont = (theme, set, size, color) => ({
   latin: theme.font(`+${set}-lt`, 'lt'), ea: theme.font(`+${set}-ea`, 'ea'), size, bold: false, italic: false, underline: false, strike: false, color
 })
 
-/** As in Office, Latin characters use one font and the rest the East Asian one. */
-const splitFonts = (text, font) => (text.match(/[\0-\u024f]+|[^\0-\u024f]+/g) ?? ['']).map(t => ({ text: t, font: { ...font, name: t && t < '\u0250' ? font.latin : font.ea } }))
+/** As in Office, Latin characters use one font and the rest the East Asian one; so do some symbols that both have. */
+const LATIN = '\\0-\\xa0\\xa2\\xa3\\xa5\\xa6\\xa9\\xab\\xac\\xae\\xb5\\xbb\\xc0-\\xd6\\xd8-\\xf6\\xf8-\\u024f\\u0370-\\u03ff\\u2026\\u2100-\\u214f\\u2190-\\u2193'
+const SCRIPTS = new RegExp(`([${LATIN}]+)|[^${LATIN}]+`, 'g')
+const splitFonts = (text, font) => (text ? [...text.matchAll(SCRIPTS)] : [['', undefined]]).map(([t, latin]) => ({ text: t, font: { ...font, name: latin ? font.latin : font.ea } }))
 
 /** Paragraphs of a text body: [{ align, runs: [{ text, font, field? }] }]; [] without any text. */
 export function readText(body, theme, base, align = 'left') {
@@ -229,36 +231,52 @@ function drawConnector(ctx, s, w, h) {
   }
 }
 
-/** Breaks paragraphs into lines: [{ align, width, height, font, parts: [{ font, text, x }] }] */
+/** Width at a large size, scaled down: at small ones a canvas may round every letter to whole pixels, unlike Excel. */
+function textWidth(ctx, font, text) {
+  ctx.font = cssFont({ ...font, size: font.size * 64 })
+  return ctx.measureText(text).width / 64
+}
+
+/** Breaks paragraphs into lines: [{ align, width, height, font, parts: [{ font, text }] }]; width is without spaces at the end. */
 export function layoutText(ctx, text, inner, wrap = true) {
   const lines = []
   for (const { align, runs } of text) {
-    let line
-    const start = () => lines.push(line = { align, width: 0, parts: [], fonts: [] })
-    start()
-    for (const { font, text } of runs) {
-      ctx.font = cssFont(font)
+    let line, end
+    const start = () => { lines.push(line = { align, width: 0, parts: [], fonts: [] }); end = 0 }
+    const add = (font, piece) => {
+      const last = line.parts.at(-1), width = textWidth(ctx, font, piece)
+      if (last?.font === font) last.text += piece
+      else line.parts.push({ font, text: piece })
       line.fonts.push(font)
-      const add = piece => {
-        const width = ctx.measureText(piece).width
-        if (wrap && line.width && line.width + ctx.measureText(piece.trimEnd()).width > inner) {
-          start()
-          line.fonts.push(font)
-          if (!piece.trim()) return
-        }
-        if (line.parts.at(-1)?.font === font) line.parts.at(-1).text += piece
-        else line.parts.push({ font, text: piece, x: line.width })
-        line.width += width
+      end += width
+      if (piece.trim()) line.width = end - (/\s$/.test(piece) ? textWidth(ctx, font, /\s+$/.exec(piece)[0]) : 0)
+    }
+    start()
+    // Runs are only a change of font: a word or its punctuation can go on in the next one.
+    let run = 0, used = 0
+    for (const [unit] of runs.map(r => r.text).join('').matchAll(UNITS)) {
+      const pieces = []
+      for (let rest = unit; rest;) {
+        const { font, text } = runs[run], piece = text.slice(used, used + rest.length)
+        if (piece) pieces.push([font, piece])
+        rest = rest.slice(piece.length)
+        used += piece.length
+        if (used >= text.length && run < runs.length - 1) { run++; used = 0 }
       }
-      for (const [unit] of text.matchAll(UNITS)) {
-        if (wrap && ctx.measureText(unit).width > inner) for (const ch of unit) add(ch)
-        else add(unit)
+      const width = drop => pieces.reduce((sum, [font, piece], i) => sum + textWidth(ctx, font, i === pieces.length - 1 ? piece.slice(0, piece.length - drop) : piece), 0)
+      // A comma or full stop may stand outside the box.
+      const need = wrap && unit.trim() ? width(/[、。，．,.]$/.test(unit) ? 1 : 0) : 0
+      if (need && end && end + need > inner) start()
+      for (const [font, piece] of pieces) {
+        if (need <= inner) add(font, piece)
+        else for (const ch of piece) { if (end && end + textWidth(ctx, font, ch) > inner) start(); add(font, ch) }
       }
     }
+    if (!line.fonts.length) line.fonts.push(runs[0].font)
   }
   for (const line of lines) {
-    line.font = line.fonts.reduce((a, b) => lineHeight(b) > lineHeight(a) ? b : a)
-    line.height = lineHeight(line.font)
+    line.font = line.fonts.reduce((a, b) => shapeLineHeight(b) > shapeLineHeight(a) ? b : a)
+    line.height = shapeLineHeight(line.font)
   }
   return lines
 }
@@ -274,16 +292,20 @@ export function drawTextBox(ctx, { text, inset, wrap, valign, clip }, w, h, [pad
     ctx.clip()
   }
   ctx.textAlign = 'left'
-  for (const { align, width, parts, font, height } of lines) {
+  for (const { align, parts, font, height } of lines) {
     ctx.font = cssFont(font)
     const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } = ctx.measureText('0')
     const base = y + (height - ascent - descent) / 2 + ascent
-    const x = left + (align === 'center' ? (inner - width) / 2 : align === 'right' ? inner - width : 0)
+    // Aligned by the width it is drawn with, which can differ a little from the one lines are broken by.
+    const drawn = (part, text = part.text) => { ctx.font = cssFont(part.font); return ctx.measureText(text).width }
+    const width = parts.reduce((sum, p, i) => sum + drawn(p, i === parts.length - 1 ? p.text.trimEnd() : p.text), 0)
+    let x = left + (align === 'center' ? (inner - width) / 2 : align === 'right' ? inner - width : 0)
     for (const part of parts) {
-      ctx.font = cssFont(part.font)
+      const w = drawn(part)
       ctx.fillStyle = part.font.color
-      ctx.fillText(part.text, x + part.x, base)
-      drawLines(ctx, part.font, x + part.x, base, ctx.measureText(part.text).width)
+      ctx.fillText(part.text, x, base)
+      drawLines(ctx, part.font, x, base, w)
+      x += w
     }
     y += height
   }

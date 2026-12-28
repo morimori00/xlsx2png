@@ -11,9 +11,14 @@ export const cssFont = f => {
 }
 
 const CJK = '\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}\\u3000-\\u303f\\uff00-\\uffef'
-const OPEN = '（「『【〈《［｛', STICK = '、。，．・：；？！）」』】〉》］｝ー々ぁぃぅぇぉっゃゅょァィゥェォッャュョ'
-/** Smallest pieces that may not be broken: a CJK character with its punctuation, a word, or a run of spaces. */
-export const UNITS = new RegExp(`[${OPEN}]*[${CJK}][${STICK}]*|[^\\s${CJK}]+|\\s+`, 'gu')
+// Characters that may not end a line, and those that may not start one, as measured in Excel.
+const OPEN = '（「『【〈《［｛〔￥(\\[{$', STICK = '、。，．・：；？！）」』】〉》］｝〕％℃ー々ゝゞヽヾぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ,.:;?!)\\]}%'
+const CHAR = `[${OPEN}]*[${CJK}][${STICK}]*`, WORD = `[^\\s${CJK}-]+(?:-+|[${STICK}]*)`
+/**
+ * Smallest pieces that may not be broken: a CJK character with its punctuation, a word up to its hyphen, or a run of
+ * spaces. Letters stay with a bracket next to them, on either side.
+ */
+export const UNITS = new RegExp(`(?:${CHAR}|-*${WORD})(?:(?<=[${OPEN}])${CHAR}|(?<=[)\\]}])${WORD})*|-+|\\s+`, 'gu')
 
 export function wrap(ctx, text, width) {
   const lines = []

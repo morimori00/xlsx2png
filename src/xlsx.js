@@ -3,6 +3,7 @@ import { applyTint } from './color.js'
 import { applyRules, formulaTexts, readRules } from './conditional.js'
 import { allShapes, readDrawing, readTheme } from './drawing.js'
 import { digitWidth } from './fonts.js'
+import { builtinStyle, customStyles, paintTable, readTable } from './table.js'
 import { builtinFormats, formatColor, formatValue, general } from './format.js'
 import { CellError, parseRange } from './formula.js'
 import { flag, isOn, kid, kids, number, parseXml } from './xml.js'
@@ -122,13 +123,11 @@ function readStyles(root, theme) {
     const fg = color(kid(pattern, 'fgColor')), bg = color(kid(pattern, 'bgColor'))
     return type === 'solid' ? fg : bg ?? fg
   })
-  const readBorder = b => {
-    const side = (...names) => {
-      const s = names.map(n => kid(b, n)).find(Boolean), style = s?.attrs.style
-      return style && style !== 'none' ? { style, color: color(kid(s, 'color')) ?? '#000000' } : null
-    }
-    return { left: side('left', 'start'), right: side('right', 'end'), top: side('top'), bottom: side('bottom') }
+  const readSide = (b, ...names) => {
+    const s = names.map(n => kid(b, n)).find(Boolean), style = s?.attrs.style
+    return style && style !== 'none' ? { style, color: color(kid(s, 'color')) ?? '#000000' } : null
   }
+  const readBorder = b => ({ left: readSide(b, 'left', 'start'), right: readSide(b, 'right', 'end'), top: readSide(b, 'top'), bottom: readSide(b, 'bottom') })
   const borders = kids(kid(root, 'borders'), 'border').map(readBorder)
   const codes = { ...builtinFormats }
   for (const { attrs } of kids(kid(root, 'numFmts'), 'numFmt')) codes[attrs.numFmtId] = attrs.formatCode
@@ -147,7 +146,7 @@ function readStyles(root, theme) {
   if (!xfs.length) {
     xfs.push({ code: 'General', style: { font: fonts[0], fill: null, border: { left: null, right: null, top: null, bottom: null }, align: { h: 'general', v: 'bottom', wrap: false, indent: 0 } } })
   }
-  /** The part of a cell style that a conditional format changes. */
+  /** The part of a cell style that a conditional format or table style changes; `inner` are the lines between the cells of a table. */
   const readDxf = node => {
     const f = kid(node, 'font'), pattern = kid(kid(node, 'fill'), 'patternFill'), font = {}, border = {}
     for (const [key, tag] of [['bold', 'b'], ['italic', 'i'], ['strike', 'strike']]) if (kid(f, tag)) font[key] = flag(f, tag)
@@ -156,9 +155,11 @@ function readStyles(root, theme) {
     for (const [side, line] of Object.entries(readBorder(kid(node, 'border')))) if (line) border[side] = line
     // Unlike in cells, a solid fill has its colour in bgColor here.
     const fill = pattern && pattern.attrs.patternType !== 'none' ? color(kid(pattern, 'bgColor')) ?? color(kid(pattern, 'fgColor')) : null
-    return { font, border, fill: fill ?? undefined, code: kid(node, 'numFmt')?.attrs.formatCode }
+    const inner = { vertical: readSide(kid(node, 'border'), 'vertical'), horizontal: readSide(kid(node, 'border'), 'horizontal') }
+    return { font, border, inner, fill: fill ?? undefined, code: kid(node, 'numFmt')?.attrs.formatCode }
   }
-  return { xfs, digitWidth: digitWidth(fonts[0]), color, readDxf, dxfs: kids(kid(root, 'dxfs'), 'dxf').map(readDxf) }
+  const dxfs = kids(kid(root, 'dxfs'), 'dxf').map(readDxf), named = customStyles(root, dxfs)
+  return { xfs, digitWidth: digitWidth(fonts[0]), color, readDxf, dxfs, tableStyle: name => named.get(name) ?? builtinStyle(name, color) }
 }
 
 // ---- Sheet ----
@@ -170,7 +171,7 @@ function parseRef(ref) {
   return r >= 0 && r < 1048576 && c < 16384 ? { r, c } : null
 }
 
-function readSheet(xml, { xfs, digitWidth }, strings, date1904, shapes) {
+function readSheet(xml, { xfs, digitWidth }, strings, date1904, shapes, tables) {
   const cells = [], blockers = [], rowInfo = new Map()
   let row = -1
   const root = parseXml(xml, 'row', node => {
@@ -189,6 +190,8 @@ function readSheet(xml, { xfs, digitWidth }, strings, date1904, shapes) {
       if (!cell.text && kid(c, 'f')) blockers.push(cell)
     }
   })
+
+  for (const table of tables) styleTable(table, cells, rowInfo, xfs[0].style)
 
   let lastRow = 0, lastCol = 0
   for (const { r, c } of cells) { lastRow = Math.max(lastRow, r); lastCol = Math.max(lastCol, c) }
@@ -230,6 +233,23 @@ function readSheet(xml, { xfs, digitWidth }, strings, date1904, shapes) {
     root, cols: widths.slice(0, lastCol + 1), rows, autoRows, cells, merges, shapes, blockers: blockers.map(({ r, c }) => ({ r, c })), defaultCol: defaultWidth, plain: xfs[0].style,
     showGrid: isOn(kid(kid(root, 'sheetViews'), 'sheetView')?.attrs.showGridLines ?? '1')
   }
+}
+
+/** Puts a table style behind the formatting of the cells: what differs from the default style of the workbook stays. */
+function styleTable(table, cells, rowInfo, plain) {
+  const [a, b] = (table.ref ?? '').split(':').map(parseRef), rows = [], existing = new Map(cells.map(cell => [cell.r * 16384 + cell.c, cell]))
+  if (!a || !b) return
+  // ponytail: a table this long cannot be drawn anyway, and must not use up the memory
+  const last = Math.min(b.r, a.r + 1e6 / (b.c - a.c + 1))
+  for (let r = a.r; r <= last; r++) if (!isOn(rowInfo.get(r)?.hidden)) rows.push(r)
+  paintTable(table, rows, a.c, b.c, (r, c, { font, fill, border }) => {
+    const cell = existing.get(r * 16384 + c), own = cell?.style ?? { ...plain, fill: null, border: {} }
+    const style = { ...own, font: { ...own.font }, fill: own.fill ?? fill ?? null, border: {} }
+    for (const key in font) if (own.font[key] === plain.font[key]) style.font[key] = font[key]
+    for (const side of ['left', 'right', 'top', 'bottom']) style.border[side] = own.border[side] ?? border[side] ?? null
+    if (cell) cell.style = style
+    else if (style.fill || Object.values(style.border).some(Boolean)) cells.push({ r, c, type: 's', text: '', style })
+  })
 }
 
 /** Stored value of a cell: number, string, boolean, CellError, or null when empty. */
@@ -309,7 +329,7 @@ export async function readWorkbook(data) {
       const theme = readTheme(themeXml && parseXml(themeXml)), styles = readStyles(stylesXml && parseXml(stylesXml), theme.colors)
       const warned = new Set(), warn = message => { if (!warned.has(message)) console.warn(`xlsx2png: ${message}`); warned.add(message) }
 
-      const drawing = (await relations(read, target.path)).find(r => r.type === 'drawing')?.path, drawingXml = drawing && await read(drawing)
+      const related = await relations(read, target.path), drawing = related.find(r => r.type === 'drawing')?.path, drawingXml = drawing && await read(drawing)
       if (drawingXml) theme.excel2007 = /<AppVersion>12\./.test(await read('docProps/app.xml') ?? '')
       const shapes = drawingXml ? readDrawing(parseXml(drawingXml), theme) : [], every = allShapes(shapes), charts = []
       if (every.some(s => s.picture || s.chart)) {
@@ -324,7 +344,8 @@ export async function readWorkbook(data) {
         }
       }
 
-      const sheet = readSheet(sheetXml, styles, strings, date1904, shapes), rules = readRules(sheet.root, styles.dxfs, styles.color, styles.readDxf)
+      const tables = (await Promise.all(related.filter(r => r.type === 'table').map(r => read(r.path)))).flatMap(xml => xml ? readTable(parseXml(xml), styles.tableStyle) ?? [] : [])
+      const sheet = readSheet(sheetXml, styles, strings, date1904, shapes, tables), rules = readRules(sheet.root, styles.dxfs, styles.color, styles.readDxf)
       delete sheet.root
       const book = await makeBook(target, [...formulaTexts(rules), ...charts.flatMap(([, root]) => uncached(root))], rules.length > 0, xml => readValues(xml, styles, strings, date1904))
       if (rules.length) applyRules(sheet, rules, book, target.name, warn)

@@ -22,14 +22,15 @@ export function resolveFont(name) {
 
 // Windows metrics per em: digit advance (from the font files), and line height tuned to Excel's default row
 // heights at 96 dpi (Calibri 11 -> 20px, Yu Gothic 11 and Meiryo 11 -> 25px, MS PGothic 11 -> 18px, Arial 10 -> 17px).
+// The last number is the line height inside shapes and charts: that of the font, times 1.3 for East Asian ones.
 const METRICS = [
-  [/^(calibri|carlito|aptos narrow)$/i, 0.507, 1.221], [/^aptos/i, 0.534, 1.221], [/^times/i, 0.5, 1.16],
-  [/^yu gothic ui/i, 0.539, 1.33], [/^yu mincho/i, 0.542, 1.54], [/^yu/i, 0.556, 1.54],
-  [/^meiryo ui/i, 0.621, 1.27], [/^meiryo/i, 0.621, 1.54], [/^(ms|hg)/i, 0.5, 1.09]
+  [/^(calibri|carlito|aptos narrow)$/i, 0.507, 1.221, 1.221], [/^aptos/i, 0.534, 1.221, 1.221], [/^times/i, 0.5, 1.16, 1.107],
+  [/^yu gothic ui/i, 0.539, 1.33, 1.729], [/^yu mincho/i, 0.542, 1.54, 1.673], [/^yu/i, 0.556, 1.54, 1.673],
+  [/^meiryo ui/i, 0.621, 1.27, 1.651], [/^meiryo/i, 0.621, 1.54, 1.95], [/^(ms|hg)/i, 0.5, 1.09, 1.3]
 ]
 const metrics = name => {
   const { family } = resolveFont(name)
-  return METRICS.find(([re]) => re.test(family)) ?? [null, 0.556, 1.16]
+  return METRICS.find(([re]) => re.test(family)) ?? [null, 0.556, 1.16, 1.15]
 }
 
 /** Width in px of the widest digit: the unit of Excel's column widths. */
@@ -41,6 +42,9 @@ export function digitWidth({ name, size }) {
 
 /** Height in px of one line of text, which is also the automatic row height for it. */
 export const lineHeight = ({ name, size }) => Math.floor(Math.round(size * 96 / 72) * metrics(name)[2]) + 2
+
+/** Height in px of one line of text in a shape or chart. */
+export const shapeLineHeight = ({ name, size }) => size * 96 / 72 * metrics(name)[3]
 
 /** Name for one weight of a family from a collection. The canvas cannot pick weights among faces loaded from memory. */
 export const weightName = (family, weight) => `${family} ${weight}`
