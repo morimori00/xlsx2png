@@ -1,5 +1,5 @@
 import { allShapes, drawShape, readFill, readLine, readShape, stroke } from './drawing.js'
-import { isOn, kid, kids, number, parseXml } from './xml.js'
+import { kid, kids, number, parseXml } from './xml.js'
 
 const MAX_SHAPES = 20000 // drawn in all diagrams of a sheet: many frames can show the same large one
 const node = (name, attrs, ...kids) => ({ name, attrs, kids, text: '' })
@@ -22,7 +22,7 @@ function plainShapes(shape) {
   if (blipFill) shape = { ...shape, kids: [...without(shape, 'spPr').kids, { ...props, kids: [node('noFill', {}), ...props.kids] }, { ...blipFill, kids: [visible(blipFill), ...blipFill.kids] }] }
   if (!place || !body) return [shape]
   // The text has a box of its own. It lies where the text ends up, but its angle is added to that of the shape.
-  const xfrm = kid(props, 'xfrm')?.attrs, rot = number(xfrm?.rot, 0) + number(place.attrs.rot, 0) + (isOn(xfrm?.flipV) ? 108e5 : 0)
+  const xfrm = kid(props, 'xfrm')?.attrs, rot = number(xfrm?.rot, 0) + number(place.attrs.rot, 0)
   const box = node('spPr', {}, { ...place, name: 'xfrm', attrs: { rot } }, node('noFill', {}), node('ln', {}, node('noFill', {})))
   const style = node('style', {}, ...kids(kid(shape, 'style'), 'fontRef'))
   return [without(shape, 'txBody'), node('sp', {}, ...kids(shape, 'nvSpPr'), box, style, body)]

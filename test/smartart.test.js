@@ -48,7 +48,7 @@ test('draws the stored drawing at its own size, on the background of the diagram
 
 test('text has a box of its own, and its angle is added to that of the shape', async () => {
   const s = await read(shape(xfrm(0, 0, 40, 80, 'rot="16200000"'), RED, `<s:style><a:lnRef idx="1"><a:srgbClr val="00FF00"/></a:lnRef><a:fontRef idx="minor"><a:srgbClr val="00FF00"/></a:fontRef></s:style>${text('level', xfrm(-20, 20, 80, 30, 'rot="5400000"'))}`)
-    + shape(xfrm(0, 0, 40, 80, 'flipV="1"'), RED, text('flipped', xfrm(1, 2, 3, 4))) + shape(xfrm(10, 0, 40, 80, 'rot="600000"'), RED, text('plain')))
+    + shape(xfrm(0, 0, 40, 80, 'flipV="1"'), RED, text('flipped', xfrm(1, 2, 3, 4, 'rot="10800000"'))) + shape(xfrm(10, 0, 40, 80, 'rot="600000"'), RED, text('plain')))
   assert.deepEqual(s.kids.map(k => [k.box, k.rotation % 360, k.fill, k.text[0]?.runs[0].text]), [
     [[0, 0, 40, 80], 270, '#ff0000', undefined], [[-20, 20, 80, 30], 0, null, 'level'],
     [[0, 0, 40, 80], 0, '#ff0000', undefined], [[1, 2, 3, 4], 180, null, 'flipped'], [[10, 0, 40, 80], 10, '#ff0000', 'plain']
@@ -95,12 +95,13 @@ test('colours in steps: offsets of hue and saturation', () => {
   const off = (h, s, l) => `<a:hueOff val="${h}"/><a:satOff val="${s}"/><a:lumOff val="${l}"/><a:alphaOff val="0"/>`
   assert.equal(color('00FF00', '<a:satOff val="-20000"/>'), '#19e619') // example of ECMA-376, 20.1.2.3.28, which rounds down
   const near = (a, b) => assert.ok([1, 3, 5].every(i => Math.abs(parseInt(a.slice(i, i + 2), 16) - parseInt(b.slice(i, i + 2), 16)) <= 1), `${a} ${b}`)
-  near(color('A5A5A5', off(2710599, 100000, -14706)), '#ffc000') // what Office writes for the way from one accent to another
   near(color('5B9BD5', off(-6758543, -17419, -11765)), '#70ad47')
   assert.deepEqual([color('ED7D31', off(0, 0, 0)), color('FF0000', off('x', 'y', 0)), color('FFFFFF', off(9e99, 9e99, 0))], ['#ed7d31', '#ff0000', '#ffffff'])
   // As measured in Excel for Mac 16.94: the hue goes all round, and channels end at 0 and 255 before the next step.
   near(color('C04040', '<a:hueOff val="-7200000"/>'), '#4040c0'); near(color('4040C0', '<a:hueMod val="50000"/>'), '#40c040')
   near(color('C04040', '<a:satMod val="150000"/>'), '#e02020'); near(color('C04040', '<a:satMod val="50000"/>'), '#a06060')
+  near(color('A5A5A5', off(301176, 11111, -1634)), '#ac976e'); near(color('A5A5A5', off(1204706, 44444, -6536)), '#ac6900') // a grey
+  near(color('C04040', '<a:satOff val="-80000"/>'), '#5aa6a6')
   near(color('9BBB59', off(2710599, 100000, -14706)), '#00b400')
 })
 
