@@ -1,3 +1,4 @@
+import { repeat, stretches, stretchLines, wraps } from './align.js'
 import { fillPainter } from './cellfill.js'
 import { drawBar, drawIcon } from './conditional.js'
 import { drawShape } from './drawing.js'
@@ -68,6 +69,12 @@ export function renderSheet(sheet, createCanvas, scale) {
   const mergeAt = (r, c) => merged.get(r * 16384 + c)
   const topLeft = new Map(merges.map(m => [m.r * 16384 + m.c, m]))
 
+  /** Last column of the box of a text: further right only where the alignment goes on into empty cells. */
+  const lastColumn = ({ r, c, across, style: { align } }) => {
+    if (across && !direction(align) && !mergeAt(r, c)) while (c < across && !mergeAt(r, c + 1)) c++
+    return c
+  }
+
   // Rows without a stored height grow to fit their text; as in Excel, merged cells do not count.
   for (const cell of cells) {
     const { r, c, type, text, style: { font, align } } = cell
@@ -80,11 +87,11 @@ export function renderSheet(sheet, createCanvas, scale) {
     } else if (turned) {
       measure.font = cssFont(font)
       const longest = turnedLines(measure, type, text, align, Infinity).reduce((max, line) => Math.max(max, measure.measureText(line).width), 0)
-      rows[r] = Math.min(546, Math.max(rows[r], Math.ceil(longest) + 2 * PAD))
+      rows[r] = Math.min(546, Math.max(rows[r], Math.ceil(longest) + 2 * PAD + (align.v === 'distributed' ? align.indent * 18 : 0)))
       continue
-    } else if (align.wrap) {
+    } else if (wraps(align) && (align.wrap || type !== 'n')) {
       measure.font = cssFont(font)
-      lines = wrap(measure, text, cols[c] - 2 * PAD - align.indent * 9).length
+      lines = wrap(measure, text, X[lastColumn(cell) + 1] - X[c] - 2 * PAD - align.indent * (align.h === 'distributed' ? 18 : 9)).length
     }
     rows[r] = Math.min(546, Math.max(rows[r], lines * (lineHeight(font) + underlineRoom(font))))
   }
@@ -117,7 +124,12 @@ export function renderSheet(sheet, createCanvas, scale) {
   }
 
   const covered = new Set() // vertical gridlines hidden behind overflowing text: r * 16384 + column right of the line
-  const texts = boxes.filter(b => b.text && !b.hidden).map(b => layoutText(measure, b, { X, cols, cellAt, mergeAt, blocked, covered }))
+  const texts = boxes.filter(b => b.text && !b.hidden).map(b => {
+    if (b.m) return b
+    const c2 = lastColumn(b)
+    for (let c = b.c; c < c2;) covered.add(b.r * 16384 + ++c)
+    return { ...b, c2, w: X[c2 + 1] - X[b.c] }
+  }).map(b => layoutText(measure, b, { X, cols, cellAt, mergeAt, blocked, covered }))
 
   if (showGrid) {
     ctx.fillStyle = '#d4d4d4'
@@ -167,12 +179,12 @@ function extendColumns(ctx, { cells, merges, rows, defaultCol }, cols, X, limit)
   const last = new Map() // row -> its rightmost text cell
   for (const cell of cells) if (cell.text && !(last.get(cell.r)?.c > cell.c)) last.set(cell.r, cell)
   const end = cols.length + MAX_EXTRA_COLS
-  for (const { r, c, type, text, style: { font, align } } of last.values()) {
-    if (type !== 's' || align.wrap || align.shrink || direction(align) || !rows[r] || !cols[c] || !['general', 'left', 'center'].includes(align.h)) continue
+  for (const { r, c, across = c, type, text, style: { font, align } } of last.values()) {
+    if (type !== 's' || wraps(align) || align.shrink || direction(align) || !rows[r] || !cols[c] || !['general', 'left', 'center', 'centerContinuous'].includes(align.h)) continue
     if (merges.some(m => r >= m.r && r <= m.r2 && m.c2 >= c)) continue
     ctx.font = cssFont(font)
-    const over = ctx.measureText(text.replaceAll('\n', '')).width + 2 * PAD + align.indent * 9 - cols[c]
-    const need = X[c + 1] + (align.h === 'center' ? over / 2 : over)
+    const over = ctx.measureText(text.replaceAll('\n', '')).width + 2 * PAD + align.indent * 9 - (X[across + 1] - X[c])
+    const need = X[across + 1] + (align.h.startsWith('center') ? over / 2 : over)
     while (defaultCol && X.at(-1) < need && cols.length < end && X.at(-1) + defaultCol <= limit) {
       cols.push(defaultCol)
       X.push(X.at(-1) + defaultCol)
@@ -180,7 +192,7 @@ function extendColumns(ctx, { cells, merges, rows, defaultCol }, cols, X, limit)
   }
 }
 
-const turnedLines = (ctx, type, text, align, width) => align.wrap && type === 's' ? wrap(ctx, text, width) : [text.replaceAll('\n', '')]
+const turnedLines = (ctx, type, text, align, width) => wraps(align) && type === 's' ? wrap(ctx, text, width) : [text.replaceAll('\n', '')]
 
 /** Lays out turned text as level text in a box on its side, which drawText turns; stacked text as columns of letters. */
 function layoutTurned(ctx, box, turned) {
@@ -188,13 +200,15 @@ function layoutTurned(ctx, box, turned) {
   const side = { left: 'left', right: 'right', general: stacked ? 'center' : up ? 'right' : 'left' }[align.h] ?? 'center'
   if (stacked) return layoutStacked(ctx, box, side)
   ctx.font = cssFont(font)
-  const h = { top: up ? 'right' : 'left', bottom: up ? 'left' : 'right' }[align.v] ?? 'center'
-  const v = { left: up ? 'top' : 'bottom', right: up ? 'bottom' : 'top' }[side] ?? 'center'
-  const lines = turnedLines(ctx, type, text, align, Math.max(1, height - 2 * PAD))
-  // The indent moves it away from the left or right side of the cell.
-  const indent = v === 'center' ? 0 : Math.max(0, Math.min(align.indent * 9, w - 1))
+  const h = { top: up ? 'right' : 'left', bottom: up ? 'left' : 'right', justify: 'left' }[align.v] ?? 'center'
+  const v = stretches(align.h) ? align.h : { left: up ? 'top' : 'bottom', right: up ? 'bottom' : 'top' }[side] ?? 'center'
+  const indent = align.v === 'distributed' ? align.indent * 9 : 0, length = Math.max(1, height - 2 * PAD - 2 * indent)
+  const paragraphs = (wraps(align) && type === 's' ? text.split('\n') : [text]).map(p => turnedLines(ctx, type, p, align, length)), lines = paragraphs.flat()
+  const parts = stretches(align.v) ? stretchLines(ctx, paragraphs, length, align.v, align.lastLine) : undefined
+  // Otherwise the indent moves it away from the left or right side of the cell.
+  const away = v === 'top' || v === 'bottom' ? Math.max(0, Math.min(align.indent * 9 - indent, w - 1)) : 0
   return { ...box, turn: up ? [box.x, box.y + height, -Math.PI / 2] : [box.x + w, box.y, Math.PI / 2],
-    type: 's', lines, h, style: { font, align: { ...align, v } }, x: 0, y: v === 'top' ? indent : 0, w: height, boxH: w - indent, indent: 0, left: 0, right: height }
+    type: 's', lines, parts, h, style: { font, align: { ...align, v } }, x: 0, y: v === 'top' ? away : 0, w: height, boxH: w - away, indent, left: 0, right: height }
 }
 
 function layoutText(ctx, box, { X, cols, cellAt, mergeAt, blocked, covered }) {
@@ -203,19 +217,24 @@ function layoutText(ctx, box, { X, cols, cellAt, mergeAt, blocked, covered }) {
   ctx.font = cssFont(font)
   const h = align.h === 'general' ? { n: 'right', b: 'center', e: 'center', s: 'left' }[type]
     : { center: 'center', centerContinuous: 'center', distributed: 'center', right: 'right' }[align.h] ?? 'left'
-  const indent = align.indent * 9 * (h === 'center' ? 0 : 1)
-  const inner = Math.max(1, box.w - 2 * PAD - indent)
+  const both = align.h === 'distributed' // its indent counts on both sides
+  const indent = align.indent * 9 * (h === 'center' && !both ? 0 : 1)
+  const inner = Math.max(1, box.w - 2 * PAD - indent * (both ? 2 : 1))
   // An accounting underline is as wide as the cell, whatever the indent and the length of the text, but under a number only as wide
   // as that, unless its format fills the cell.
   if (isAccounting(font) && (type !== 'n' || box.filled)) box = { ...box, span: [box.x + PAD, Math.max(1, box.w - 2 * PAD)] }
-  let lines, left = box.x, right = box.x + box.w
+  let lines, parts, left = box.x, right = box.x + box.w
   // General numbers are rounded to the column instead, as without shrinking.
   if (align.shrink && box.value === undefined) {
     const line = text.replaceAll('\n', ''), size = Math.max(1, font.size * Math.min(1, inner / ctx.measureText(line).width))
     return { ...box, type: 's', lines: [line], h, boxH: box.h, indent, left, right, style: { ...box.style, font: { ...font, size } } }
   }
-  if (type === 'n') lines = [fitNumber(ctx, box, inner)]
-  else if (align.wrap || align.h === 'justify' || align.h === 'distributed') lines = wrap(ctx, text, inner)
+  if (stretches(align.h)) {
+    const paragraphs = type === 'n' ? [[fitNumber(ctx, box, inner)]] : text.split('\n').map(p => wrap(ctx, p, inner))
+    lines = paragraphs.flat()
+    parts = stretchLines(ctx, paragraphs, inner, align.h, align.lastLine)
+  } else if (type === 'n') lines = [fitNumber(ctx, box, inner)]
+  else if (wraps(align)) lines = wrap(ctx, text, inner)
   else {
     lines = [text.replaceAll('\n', '')]
     const over = ctx.measureText(lines[0]).width - inner
@@ -226,10 +245,13 @@ function layoutText(ctx, box, { X, cols, cellAt, mergeAt, blocked, covered }) {
       for (let i = c - 1; toLeft > 0 && free(i); i--) { covered.add(r * 16384 + i + 1); left = X[i]; toLeft -= cols[i] }
     }
   }
-  return { ...box, lines, h, boxH: box.h, indent, inner, left, right }
+  // Copies may use the space on the right that other text leaves free.
+  const filled = align.h === 'fill' && lines.length === 1 ? repeat(ctx, lines[0], box.w - PAD - indent) : lines[0]
+  if (filled !== lines[0]) return { ...box, type: 's', lines: [filled], h, boxH: box.h, indent, left, right }
+  return { ...box, lines, parts, h, boxH: box.h, indent, inner, left, right }
 }
 
-function drawText(ctx, { x, y, w, boxH, h, lines, indent, inner, left, right, type, turn, span, style: { font, align } }) {
+function drawText(ctx, { x, y, w, boxH, h, lines, parts, indent, inner, left, right, type, turn, span, style: { font, align } }) {
   const room = underlineRoom(font), line = lineHeight(font) + room, total = lines.length * line
   ctx.save()
   if (turn) { ctx.translate(turn[0], turn[1]); ctx.rotate(turn[2]) }
@@ -246,16 +268,26 @@ function drawText(ctx, { x, y, w, boxH, h, lines, indent, inner, left, right, ty
   ctx.font = cssFont(font)
   const tx = h === 'left' ? x + PAD + indent : h === 'right' ? x + w - PAD - indent : x + w / 2 + 0.5
   let ty = align.v === 'top' ? y + 1 : align.v === 'bottom' ? y + boxH - total : y + (boxH - total) / 2
+  let gap = 0
+  if (align.v === 'justify' || align.v === 'distributed' && lines.length > 1) { gap = Math.max(0, (boxH - 1 - total) / (lines.length - 1 || 1)); ty = y + 1 }
   if (total > boxH && lines.length > 1) ty = y + 1 // keep the first line readable when the row is too low
   for (const [i, text] of lines.entries()) {
     const base = ty + (height - ascent - descent) / 2 + ascent + shift
+    ty += line + gap
+    // Only the last line has an accounting underline, and a number that does not fit has none.
+    const bare = isAccounting(font) && (i < lines.length - 1 || type === 'n' && /^#+$/.test(text)), look = bare ? { ...font, underline: false } : font
+    if (parts?.[i]) {
+      const start = x + PAD + indent, [last, end] = parts[i].at(-1)
+      ctx.textAlign = 'left'
+      for (const [piece, at] of parts[i]) ctx.fillText(piece, start + at, base)
+      drawLines(ctx, look, start, base, end + ctx.measureText(last).width, span)
+      ctx.textAlign = h
+      continue
+    }
     if (type === 'n') ctx.fillText(text, tx, base, inner)
     else ctx.fillText(text, tx, base)
     const full = ctx.measureText(text).width, tw = type === 'n' ? Math.min(inner, full) : full
-    ty += line
-    // Only the last line has an accounting underline, and a number that does not fit has none.
-    const bare = isAccounting(font) && (i < lines.length - 1 || type === 'n' && /^#+$/.test(text))
-    drawLines(ctx, bare ? { ...font, underline: false } : font, h === 'left' ? tx : h === 'right' ? tx - tw : tx - tw / 2, base, tw, span)
+    drawLines(ctx, look, h === 'left' ? tx : h === 'right' ? tx - tw : tx - tw / 2, base, tw, span)
   }
   ctx.restore()
 }

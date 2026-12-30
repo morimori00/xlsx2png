@@ -143,7 +143,9 @@ function readStyles(root, theme) {
   for (const { attrs } of kids(kid(root, 'numFmts'), 'numFmt')) codes[attrs.numFmtId] = attrs.formatCode
 
   /** Shrink to fit is for a single line that starts in its own cell. */
-  const shrinks = a => isOn(a.shrinkToFit) && !isOn(a.wrapText) && /^(general|left|center|right)$/.test(a.horizontal ?? 'general')
+  const shrinks = a => isOn(a.shrinkToFit) && !isOn(a.wrapText) && /^(general|left|center|right)$/.test(a.horizontal ?? 'general') && !/^(justify|distributed)$/.test(a.vertical)
+  /** "Justify distributed"; as in Excel's dialog, not together with an indent. */
+  const evenEnds = a => isOn(a.justifyLastLine) && !number(a.indent, 0)
   const xfs = kids(kid(root, 'cellXfs'), 'xf').map(xf => {
     const { fontId, fillId, borderId, numFmtId } = xf.attrs, a = kid(xf, 'alignment')?.attrs ?? {}
     return {
@@ -151,7 +153,7 @@ function readStyles(root, theme) {
       style: {
         font: fonts[fontId] ?? fonts[0], fill: fills[fillId] ?? null,
         border: borders[borderId] ?? { left: null, right: null, top: null, bottom: null },
-        align: { h: a.horizontal ?? 'general', v: a.vertical ?? 'bottom', wrap: isOn(a.wrapText), indent: number(a.indent, 0), ...(number(a.textRotation, 0) && { rotation: +a.textRotation }), ...(shrinks(a) && { shrink: true }) }
+        align: { h: a.horizontal ?? 'general', v: a.vertical ?? 'bottom', wrap: isOn(a.wrapText), indent: number(a.indent, 0), ...(number(a.textRotation, 0) && { rotation: +a.textRotation }), ...(shrinks(a) && { shrink: true }), ...(evenEnds(a) && { lastLine: true }) }
       }
     }
   })
@@ -182,8 +184,13 @@ function parseRef(ref) {
   return r >= 0 && r < 1048576 && c < 16384 ? { r, c } : null
 }
 
+/** Alignments that go on into the empty cells to the right with the same alignment. */
+const ACROSS = /^(fill|centerContinuous)$/
+// ponytail: a row formatted from end to end must not make the picture too wide
+const MAX_ACROSS = 100
+
 function readSheet(xml, { xfs, digitWidth, color }, strings, date1904, shapes, tables) {
-  const cells = [], blockers = [], zeros = [], rowInfo = new Map()
+  const cells = [], blockers = [], zeros = [], rowInfo = new Map(), blanks = new Map()
   let row = -1
   const root = parseXml(xml, 'row', node => {
     row = Math.min(1048575, Math.max(0, number(node.attrs.r, row + 2) - 1)) | 0
@@ -200,6 +207,7 @@ function readSheet(xml, { xfs, digitWidth, color }, strings, date1904, shapes, t
       if (cell.text || style.fill || Object.values(style.border).some(Boolean)) cells.push(cell)
       // A formula giving "" looks empty but still stops text overflowing from its neighbours.
       if (!cell.text && kid(c, 'f')) blockers.push(cell)
+      if (ACROSS.test(style.align.h) && !kid(c, 'v') && !kid(c, 'is') && !kid(c, 'f')) blanks.set(row * 16384 + col, style.align.h)
     }
   })
 
@@ -210,9 +218,16 @@ function readSheet(xml, { xfs, digitWidth, color }, strings, date1904, shapes, t
 
   for (const table of tables) styleTable(table, cells, rowInfo, xfs[0].style)
 
+  for (const cell of cells) {
+    if (!cell.text || !ACROSS.test(cell.style.align.h)) continue
+    let c = cell.c
+    while (c < Math.min(16383, cell.c + MAX_ACROSS) && blanks.get(cell.r * 16384 + c + 1) === cell.style.align.h) c++
+    if (c > cell.c) cell.across = c
+  }
+
   const sparklines = readSparklines(root, color)
   let lastRow = 0, lastCol = 0
-  for (const { r, c } of [cells, ...sparklines.map(g => g.items)].flat()) { lastRow = Math.max(lastRow, r); lastCol = Math.max(lastCol, c) }
+  for (const { r, c, across = c } of [cells, ...sparklines.map(g => g.items)].flat()) { lastRow = Math.max(lastRow, r); lastCol = Math.max(lastCol, across) }
   const merges = kids(kid(root, 'mergeCells'), 'mergeCell').flatMap(({ attrs }) => {
     const [a, b] = (attrs.ref ?? '').split(':').map(parseRef)
     if (!a || !b || a.r > lastRow || a.c > lastCol) return []

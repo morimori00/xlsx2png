@@ -12,14 +12,14 @@ const MIDDLE = 0.38 // height of the middle of a full-width character above the 
 /** The letters of a text, with their combining marks. A line break that does not break leaves a gap. */
 const letters = text => text.replaceAll('\n', ' ').match(/.\p{M}*/gsu) ?? []
 
-/** Px between the top or bottom of a cell and its vertical text: there the indent follows the vertical alignment. */
-export const verticalIndent = align => ['top', 'bottom'].includes(align.v) ? align.indent * 9 : 0
+/** Px between the top or bottom of a cell, or both, and its vertical text: there the indent follows the vertical alignment. */
+export const verticalIndent = align => ['top', 'bottom', 'distributed'].includes(align.v) ? align.indent * 9 : 0
 
 /** Height in px that a row needs for stacked text; more than `limit` px are not counted. */
 export function stackedHeight(cell, limit) {
   const { text, style: { font, align } } = cell
   const longest = (align.wrap ? text.split('\n') : [text]).reduce((max, s) => Math.max(max, letters(s.slice(0, limit)).length), 1)
-  return longest * lineHeight(font) + verticalIndent(align)
+  return longest * lineHeight(font) + verticalIndent(align) * (align.v === 'distributed' ? 2 : 1)
 }
 
 /** Stacked text: upright letters below each other, wrapped into columns that follow each other from right to left. */
@@ -52,8 +52,10 @@ export function drawStacked(ctx, { x, y, w, h, side, indent, columns, style: { f
   if (more) tx = Math.min(tx, x + w - PAD - size * (side === 'left' ? 1 : side === 'right' ? 0 : 0.5))
   for (const column of columns) {
     if (tx < x - size) break
-    const total = column.length * line, top = y + 1 + (align.v === 'top' ? indent : 0)
-    let ty = align.v === 'top' ? top : align.v === 'bottom' ? y + h - total - indent : y + (h - total) / 2
+    const total = column.length * line, top = y + 1 + (align.v === 'bottom' ? 0 : indent), even = align.v === 'distributed' && align.lastLine
+    // Distributed letters fill the height, or "justify distributed" leaves the same space at both ends.
+    const gap = align.v === 'distributed' && (even || column.length > 1) ? Math.max(0, (h - 1 - 2 * indent - total) / (column.length + (even ? 1 : -1))) : 0
+    let ty = gap ? top + (even ? gap : 0) : align.v === 'top' || align.v === 'justify' ? top : align.v === 'bottom' ? y + h - total - indent : y + (h - total) / 2
     if (total + indent > h && column.length > 1) ty = top // the first letter, too
     for (const letter of column) {
       if (ty > y + h) break
@@ -61,7 +63,7 @@ export function drawStacked(ctx, { x, y, w, h, side, indent, columns, style: { f
       const left = side === 'left' ? tx : side === 'right' ? tx - width : tx - width / 2
       drawLetter(ctx, letter, side, tx, left + width / 2, base, size)
       drawLines(ctx, font, left, base, width)
-      ty += line
+      ty += line + gap
     }
     tx -= line
   }
