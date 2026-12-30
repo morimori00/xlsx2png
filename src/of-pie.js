@@ -5,10 +5,10 @@ import { kid, kids, number } from './xml.js'
 const clamp = (v, low, high) => Math.min(high, Math.max(low, v))
 
 /** What a pie-of-pie or bar-of-pie chart has beyond a pie chart. */
-export function readOfPie(node, theme) {
+export function readOfPie(node, theme, language) {
   const value = name => kid(node, name)?.attrs.val, percent = (name, fallback, low, high) => clamp(number(value(name)?.replace('%', ''), fallback), low, high) / 100, lines = kid(node, 'serLines')
   return {
-    bar: value('ofPieType') === 'bar', split: value('splitType') ?? 'auto', at: number(value('splitPos')), points: new Set(kids(kid(node, 'custSplit'), 'secondPiePt').map(p => number(p.attrs.val, -1))),
+    other: /^ja/i.test(language) ? 'その他' : 'Other', bar: value('ofPieType') === 'bar', split: value('splitType') ?? 'auto', at: number(value('splitPos')), points: new Set(kids(kid(node, 'custSplit'), 'secondPiePt').map(p => number(p.attrs.val, -1))),
     size: percent('secondPieSize', 75, 5, 200), gap: percent('gapWidth', 150, 0, 500), lines: lines && readLine(kid(kid(lines, 'spPr'), 'ln'), theme, '#000000', 1)
   }
 }
@@ -30,7 +30,7 @@ export function drawOfPie(ctx, m, g, area) {
   if (!s) return
   const n = s.values.length, second = splitPoints(g.of, s.values), sum = values => values.reduce((a, v) => a + Math.max(0, v ?? 0), 0), total = sum(s.values), rest = s.values.map((v, i) => second[i] ? v : null), other = sum(rest)
   // The slice "Other" is one more point after the last one: it has the next colour, and the file can format it by that index.
-  const all = { ...s, codes: [...Array.from({ length: n }, (_, i) => s.codes[i]), s.codes[0]], cats: { text: [...Array.from({ length: n }, (_, i) => s.cats?.text[i] ?? String(i + 1)), 'その他'] } }
+  const all = { ...s, codes: [...Array.from({ length: n }, (_, i) => s.codes[i]), s.codes[0]], cats: { text: [...Array.from({ length: n }, (_, i) => s.cats?.text[i] ?? String(i + 1)), g.of.other] } }
   const first = { ...all, values: [...s.values.map((v, i) => second[i] ? null : v), other || null] }, rests = { ...all, values: rest }
 
   const pad = [first, rests].some(p => p.values.some((v, i) => { const l = labelOf(p, i); return v > 0 && l?.position === 'outEnd' && labelText(l, p, i, 0) })) ? 24 : 2

@@ -124,7 +124,7 @@ export function readChart(root, theme, lookup, warn) {
     groups.push({
       type, series: series.map(s => readSeries(s, context)).sort((a, b) => a.order - b.order), horizontal: val(node, 'barDir') === 'bar', grouping: val(node, 'grouping', 'standard'), filled: style === 'filled',
       gap: num(node, 'gapWidth', 150) / 100, overlap: num(node, 'overlap', 0) / 100, start: num(node, 'firstSliceAng', 0), hole: type === 'doughnutChart' ? num(node, 'holeSize', 50) / 100 : 0, bubble: num(node, 'bubbleScale', 100) / 100,
-      of: type === 'ofPieChart' && readOfPie(node, theme),
+      of: type === 'ofPieChart' && readOfPie(node, theme, val(root, 'lang')),
       axes: kids(node, 'axId').map(a => a.attrs.val), high: high && readLine(kid(kid(high, 'spPr'), 'ln'), theme, '#000000', 1),
       bars: bars && ['upBars', 'downBars'].map((n, i) => { const p = kid(kid(bars, n), 'spPr'); return { fill: readFill(p, theme, i ? '#404040' : '#ffffff'), ...readLine(kid(p, 'ln'), theme, '#000000', 1) } })
     })

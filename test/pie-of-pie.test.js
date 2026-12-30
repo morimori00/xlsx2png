@@ -12,10 +12,10 @@ const COLORS = ['FF0000', '00FF00', '0000FF', 'FFFF00']
 const point = (i, color, more = '') => `<dPt><idx val="${i}"/>${more}<spPr><solidFill><srgbClr val="${color}"/></solidFill></spPr></dPt>`
 const LINES = '<serLines><spPr><ln w="19050"><solidFill><srgbClr val="00FFFF"/></solidFill></ln></spPr></serLines>'
 /** Draws a chart that fills 304x104 px: 2 px stay free on each side. Points are red, green, blue and yellow; "Other" is black. */
-const chart = (type, options, { values = [30, 30, 20, 20], points = COLORS.map((c, i) => point(i, c)).join('') + point(4, '000000'), labels = '' } = {}) => {
+const chart = (type, options, { lang = 'en-US', values = [30, 30, 20, 20], points = COLORS.map((c, i) => point(i, c)).join('') + point(4, '000000'), labels = '' } = {}) => {
   const data = `<val><numLit><ptCount val="${values.length}"/>${values.map((v, i) => v === null ? '' : `<pt idx="${i}"><v>${v}</v></pt>`).join('')}</numLit></val>`
   const warnings = [], [w, h] = [304, 104], canvas = createCanvas(w, h), ctx = canvas.getContext('2d')
-  const model = readChart(parseXml(`<chartSpace><spPr><noFill/><ln><noFill/></ln></spPr><chart><autoTitleDeleted val="1"/><plotArea><layout><manualLayout><x val="0"/><y val="0"/><w val="1"/><h val="1"/></manualLayout></layout>
+  const model = readChart(parseXml(`<chartSpace><lang val="${lang}"/><spPr><noFill/><ln><noFill/></ln></spPr><chart><autoTitleDeleted val="1"/><plotArea><layout><manualLayout><x val="0"/><y val="0"/><w val="1"/><h val="1"/></manualLayout></layout>
     <ofPieChart><ofPieType val="${type}"/><varyColors val="1"/><ser><idx val="0"/>${points}${labels}${data}</ser>${options}</ofPieChart></plotArea></chart></chartSpace>`), readTheme(null), () => null, m => warnings.push(m))
   ctx.fillStyle = '#ffffff'
   ctx.fillRect(0, 0, w, h)
@@ -77,8 +77,9 @@ test('labels: share of the whole, and "Other" has the sum', () => {
   const labels = '<dLbls><dLblPos val="ctr"/><showVal val="1"/><showCatName val="1"/><showSerName val="0"/><showPercent val="1"/></dLbls>'
   for (const type of ['pie', 'bar']) {
     const { texts } = chart(type, setup(LAST2), { labels, values: [60, 60, 40, 40] })
-    assert.deepEqual(texts.map(t => t[0]).sort(), ['1, 60, 30%', '2, 60, 30%', '3, 40, 20%', '4, 40, 20%', 'その他, 80, 40%'])
+    assert.deepEqual(texts.map(t => t[0]).sort(), ['1, 60, 30%', '2, 60, 30%', '3, 40, 20%', '4, 40, 20%', 'Other, 80, 40%'])
   }
+  assert.ok(chart('pie', setup(LAST2), { labels, lang: 'ja-JP' }).texts.some(t => t[0].startsWith('その他')))
   // Room for the labels makes the radius 28; they stand 5 px to the right of the bar.
   const [, x] = chart('bar', setup(LAST2), { labels: labels.replace('ctr', 'outEnd') }).texts.find(t => t[0].startsWith('3'))
   near([x], [206])
