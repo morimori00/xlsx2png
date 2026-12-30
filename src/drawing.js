@@ -1,3 +1,4 @@
+import { drawEnd, lineStop, readEnd } from './arrowheads.js'
 import { drawChart } from './chart.js'
 import { shapeColor, themeColors } from './color.js'
 import { shapeLineHeight } from './fonts.js'
@@ -93,7 +94,7 @@ function readShape(node, theme, groupFill) {
   }
   const style = kid(node, 'style'), geometry = kid(props, 'prstGeom'), kind = geometry?.attrs.prst ?? 'rect'
   const styled = name => { const ref = kid(style, name); return number(ref?.attrs.idx, 0) > 0 ? shapeColor(ref, theme.colors) : null }
-  const ln = kid(props, 'ln'), end = name => (kid(ln, name)?.attrs.type ?? 'none') !== 'none'
+  const ln = kid(props, 'ln')
   const blip = kid(node, 'blipFill'), crop = kid(blip, 'srcRect')?.attrs ?? {}
   const body = kid(node, 'txBody'), box = kid(body, 'bodyPr')?.attrs ?? {}, fontRef = kid(style, 'fontRef')
   return {
@@ -102,7 +103,7 @@ function readShape(node, theme, groupFill) {
     picture: kid(blip, 'blip')?.attrs.embed, crop: ['l', 't', 'r', 'b'].map(k => clamp(number(crop[k], 0) / 100000, 0, 1)),
     radius: clamp(number(/^val (\d+)$/.exec(kid(kid(geometry, 'avLst'), 'gd')?.attrs.fmla)?.[1], 16667) / 100000, 0, 0.5),
     fill: readFill(props, theme, styled('fillRef'), groupFill), ...readLine(ln, theme, styled('lnRef'), theme.lines[number(kid(style, 'lnRef')?.attrs.idx, 0) - 1]),
-    head: end('headEnd'), tail: end('tailEnd'),
+    head: readEnd(kid(ln, 'headEnd')), tail: readEnd(kid(ln, 'tailEnd')),
     text: readText(body, theme, baseFont(theme, fontRef?.attrs.idx === 'major' ? 'mj' : 'mn', 18, shapeColor(fontRef, theme.colors) ?? '#000000')),
     valign: { ctr: 'center', b: 'bottom' }[box.anchor] ?? 'top', wrap: box.wrap !== 'none', clip: box.vertOverflow === 'clip',
     inset: [emu(box.lIns, 91440), emu(box.tIns, 45720), emu(box.rIns, 91440), emu(box.bIns, 45720)]
@@ -232,27 +233,22 @@ export function drawShape(ctx, s, x, y, w, h) {
   ctx.restore()
 }
 
-// ponytail: bent and curved connectors are drawn straight, and every arrowhead as a medium triangle
+// ponytail: bent and curved connectors are drawn straight
 function drawConnector(ctx, s, w, h) {
   const { flipH, flipV, line, lineWidth, head, tail } = s
   if (!line || !lineWidth) return
   const a = [flipH ? w : 0, flipV ? h : 0], b = [w - a[0], h - a[1]], length = Math.hypot(w, h)
   if (!length) return
-  const u = [(b[0] - a[0]) / length, (b[1] - a[1]) / length], size = Math.min(length, 3 * Math.max(lineWidth, 8 / 3))
-  const along = ([px, py], d, side = 0) => [px + u[0] * d - u[1] * side, py + u[1] * d + u[0] * side]
-  ctx.beginPath()
-  ctx.moveTo(...along(a, head ? size / 2 : 0)) // stop inside the arrowhead, so that its tip stays sharp
-  ctx.lineTo(...along(b, tail ? -size / 2 : 0))
-  stroke(ctx, s)
-  ctx.fillStyle = line
-  for (const [on, tip, d] of [[head, a, size], [tail, b, -size]]) {
-    if (!on) continue
+  const angle = Math.atan2(b[1] - a[1], b[0] - a[0]), from = lineStop(head, lineWidth), to = length - lineStop(tail, lineWidth)
+  const along = d => [a[0] + Math.cos(angle) * d, a[1] + Math.sin(angle) * d]
+  if (from < to) {
     ctx.beginPath()
-    ctx.moveTo(...tip)
-    ctx.lineTo(...along(tip, d, size / 2))
-    ctx.lineTo(...along(tip, d, -size / 2))
-    ctx.fill()
+    ctx.moveTo(...along(from)) // stop inside the arrowhead, so that its tip stays sharp
+    ctx.lineTo(...along(to))
+    stroke(ctx, s)
   }
+  drawEnd(ctx, head, ...a, angle + Math.PI, s)
+  drawEnd(ctx, tail, ...b, angle, s)
 }
 
 /** Width at a large size, scaled down: at small ones a canvas may round every letter to whole pixels, unlike Excel. */
