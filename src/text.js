@@ -39,11 +39,15 @@ function filler(ctx, width) {
   }
 }
 
-export function wrap(ctx, text, width) {
+/** The lines of a text that is `width` wide, but no more than about `max` of them. */
+export function wrap(ctx, text, width, max = Infinity) {
+  if (width === Infinity) return text.split('\n').slice(0, max).map(line => line.trimEnd())
   const lines = [], fits = filler(ctx, width)
   for (const paragraph of text.split('\n')) {
+    if (lines.length >= max) break
     let line = ''
     for (let [unit] of paragraph.matchAll(UNITS)) {
+      if (lines.length >= max) break
       if (line && fits(line, unit)) { line += unit; continue }
       if (line) { lines.push(line.trimEnd()); unit = unit.trimStart() }
       line = ''
@@ -51,7 +55,7 @@ export function wrap(ctx, text, width) {
       // A single unit wider than the cell is broken by character. The end may fit although a part of it does not: joined
       // emoji and Arabic letters get narrower.
       const chars = [...unit]
-      for (let i = 0, start = 0; i < chars.length; i++) {
+      for (let i = 0, start = 0; i < chars.length && lines.length < max; i++) {
         if (!fits(line, chars[i]) && line) {
           lines.push(line)
           const rest = chars.length - i <= 2 * (i - start) + 16 ? chars.slice(i).join('') : ''
@@ -68,6 +72,8 @@ export function wrap(ctx, text, width) {
   return lines
 }
 
+/** The value of a <u>: true for a single line, the name of the other kinds, false for none. */
+export const readUnderline = u => !!u && (/^(double|singleAccounting|doubleAccounting)$/.exec(u.attrs.val)?.[0] ?? u.attrs.val !== 'none')
 /** Whether the underline of a font is one of the two for accounting: below the descenders, and across the cell for text. */
 export const isAccounting = font => /Accounting$/.test(font.underline)
 /** Extra height of a line of text, which makes room for an accounting underline. */

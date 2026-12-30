@@ -4,6 +4,7 @@ import { drawBar, drawIcon } from './conditional.js'
 import { drawShape } from './drawing.js'
 import { drawButton } from './filter.js'
 import { lineHeight, SCRIPTS } from './fonts.js'
+import { drawRich, lineWidth, richHeight } from './rich.js'
 import { drawSparkline } from './sparkline.js'
 import { drawStacked, layoutStacked, stackedHeight } from './stacked.js'
 import { cssFont, drawLines, isAccounting, px, underlineRoom, wrap } from './text.js'
@@ -11,6 +12,7 @@ import { cssFont, drawLines, isAccounting, px, underlineRoom, wrap } from './tex
 const MAX_SIDE = 16384, MAX_AREA = 268435456
 // ponytail: text running past the last column gets at most this many extra columns; raise it if long titles are cut
 const MAX_EXTRA_COLS = 20
+const MAX_RUNS = 5e4 // changes of font within the cells of a sheet; the cells beyond that have one font each
 const PAD = 3 // px between the cell edge and its text
 const WEIGHT = { hair: 1, dotted: 2, dashDotDot: 3, dashDot: 4, dashed: 5, thin: 6, slantDashDot: 8, mediumDashDotDot: 7, mediumDashDot: 8, mediumDashed: 9, medium: 10, thick: 11, double: 12 }
 const DASH = { hair: [1, 1], dotted: [2, 2], dashDotDot: [6, 2, 2, 2, 2, 2], dashDot: [6, 2, 2, 2], dashed: [4, 2] }
@@ -39,13 +41,15 @@ function fitNumber(ctx, { text, value }, width) {
 }
 
 export function renderSheet(sheet, createCanvas, scale) {
-  const { cells, merges, showGrid } = sheet
+  const { merges, showGrid } = sheet
+  let runs = MAX_RUNS
+  const cells = sheet.cells.map(cell => cell.runs && (runs -= cell.runs.length + cell.text.length / 50) < 0 ? { ...cell, runs: undefined } : cell)
   const cols = [...sheet.cols], rows = [...sheet.rows]
   const measure = createCanvas(1, 1).getContext('2d')
 
   const X = [0]
   for (const w of cols) X.push(X.at(-1) + w)
-  extendColumns(measure, sheet, cols, X, MAX_SIDE / scale - 3)
+  extendColumns(measure, { ...sheet, cells }, cols, X, MAX_SIDE / scale - 3)
   const byPosition = new Map(cells.map(cell => [cell.r * 16384 + cell.c, cell]))
   const cellAt = (r, c) => byPosition.get(r * 16384 + c)
   const blocked = new Set(sheet.blockers?.map(b => b.r * 16384 + b.c))
@@ -80,18 +84,20 @@ export function renderSheet(sheet, createCanvas, scale) {
     const { r, c, type, text, style: { font, align } } = cell
     if (!sheet.autoRows[r] || !text || !cols[c] || mergeAt(r, c)) continue
     const turned = direction(align)
+    if (cell.runs) { rows[r] = Math.min(546, Math.max(rows[r], richHeight(measure, cell, cols[c], turned))); continue }
     let lines = 1
     if (turned === 'stacked') {
       rows[r] = Math.min(546, Math.max(rows[r], stackedHeight(cell, 546)))
       continue
     } else if (turned) {
       measure.font = cssFont(font)
-      const longest = turnedLines(measure, type, text, align, Infinity).reduce((max, line) => Math.max(max, measure.measureText(line).width), 0)
+      // The start of a long line is enough to fill the highest row.
+      const longest = turnedLines(measure, type, text, align, Infinity).reduce((max, line) => Math.max(max, measure.measureText(line.slice(0, 4000)).width), 0)
       rows[r] = Math.min(546, Math.max(rows[r], Math.ceil(longest) + 2 * PAD + (align.v === 'distributed' ? align.indent * 18 : 0)))
       continue
     } else if (wraps(align) && (align.wrap || type !== 'n')) {
       measure.font = cssFont(font)
-      lines = wrap(measure, text, X[lastColumn(cell) + 1] - X[c] - 2 * PAD - align.indent * (align.h === 'distributed' ? 18 : 9)).length
+      lines = wrap(measure, text, X[lastColumn(cell) + 1] - X[c] - 2 * PAD - align.indent * (align.h === 'distributed' ? 18 : 9), shown(546, font)).length
     }
     rows[r] = Math.min(546, Math.max(rows[r], lines * (lineHeight(font) + underlineRoom(font))))
   }
@@ -157,7 +163,7 @@ export function renderSheet(sheet, createCanvas, scale) {
     const { c, r } = s, m = mergeAt(r, c)
     if (!m || (m.r === r && m.c === c)) drawSparkline(ctx, s, X[c], Y[r], X[(m?.c2 ?? c) + 1] - X[c], Y[(m?.r2 ?? r) + 1] - Y[r], scale)
   }
-  for (const t of texts) (t.columns ? drawStacked : drawText)(ctx, t)
+  for (const t of texts) (t.runs ? drawRich : t.columns ? drawStacked : drawText)(ctx, t)
   for (const box of boxes) drawDiagonals(ctx, box)
   drawBorders(ctx, cells, { X, Y, rows, cols, mergeAt })
   for (const button of sheet.filters ?? []) {
@@ -179,11 +185,11 @@ function extendColumns(ctx, { cells, merges, rows, defaultCol }, cols, X, limit)
   const last = new Map() // row -> its rightmost text cell
   for (const cell of cells) if (cell.text && !(last.get(cell.r)?.c > cell.c)) last.set(cell.r, cell)
   const end = cols.length + MAX_EXTRA_COLS
-  for (const { r, c, across = c, type, text, style: { font, align } } of last.values()) {
+  for (const cell of last.values()) {
+    const { r, c, across = c, type, style: { align } } = cell
     if (type !== 's' || wraps(align) || align.shrink || direction(align) || !rows[r] || !cols[c] || !['general', 'left', 'center', 'centerContinuous'].includes(align.h)) continue
     if (merges.some(m => r >= m.r && r <= m.r2 && m.c2 >= c)) continue
-    ctx.font = cssFont(font)
-    const over = ctx.measureText(text.replaceAll('\n', '')).width + 2 * PAD + align.indent * 9 - (X[across + 1] - X[c])
+    const over = lineWidth(ctx, cell) + 2 * PAD + align.indent * 9 - (X[across + 1] - X[c])
     const need = X[across + 1] + (align.h.startsWith('center') ? over / 2 : over)
     while (defaultCol && X.at(-1) < need && cols.length < end && X.at(-1) + defaultCol <= limit) {
       cols.push(defaultCol)
@@ -192,18 +198,21 @@ function extendColumns(ctx, { cells, merges, rows, defaultCol }, cols, X, limit)
   }
 }
 
-const turnedLines = (ctx, type, text, align, width) => wraps(align) && type === 's' ? wrap(ctx, text, width) : [text.replaceAll('\n', '')]
+/** How many lines of a font are enough to fill `height` px. */
+const shown = (height, font) => Math.ceil(height / lineHeight(font)) + 1
+const turnedLines = (ctx, type, text, align, width, max) => wraps(align) && type === 's' ? wrap(ctx, text, width, max) : [text.replaceAll('\n', '')]
 
 /** Lays out turned text as level text in a box on its side, which drawText turns; stacked text as columns of letters. */
 function layoutTurned(ctx, box, turned) {
   const { type, text, w, h: height, style: { font, align } } = box, stacked = turned === 'stacked', up = turned === 'up'
   const side = { left: 'left', right: 'right', general: stacked ? 'center' : up ? 'right' : 'left' }[align.h] ?? 'center'
-  if (stacked) return layoutStacked(ctx, box, side)
+  // ponytail: stacked text with several fonts stays in one column, and its signs are not turned
+  if (stacked) return box.runs ? { ...box, h: side, boxH: height, indent: 0, left: box.x, right: box.x + w } : layoutStacked(ctx, box, side)
   ctx.font = cssFont(font)
   const h = { top: up ? 'right' : 'left', bottom: up ? 'left' : 'right', justify: 'left' }[align.v] ?? 'center'
   const v = stretches(align.h) ? align.h : { left: up ? 'top' : 'bottom', right: up ? 'bottom' : 'top' }[side] ?? 'center'
   const indent = align.v === 'distributed' ? align.indent * 9 : 0, length = Math.max(1, height - 2 * PAD - 2 * indent)
-  const paragraphs = (wraps(align) && type === 's' ? text.split('\n') : [text]).map(p => turnedLines(ctx, type, p, align, length)), lines = paragraphs.flat()
+  const paragraphs = (wraps(align) && type === 's' ? text.split('\n') : [text]).map(p => turnedLines(ctx, type, p, align, length, shown(w, font))), lines = paragraphs.flat()
   const parts = stretches(align.v) ? stretchLines(ctx, paragraphs, length, align.v, align.lastLine) : undefined
   // Otherwise the indent moves it away from the left or right side of the cell.
   const away = v === 'top' || v === 'bottom' ? Math.max(0, Math.min(align.indent * 9 - indent, w - 1)) : 0
@@ -226,18 +235,18 @@ function layoutText(ctx, box, { X, cols, cellAt, mergeAt, blocked, covered }) {
   let lines, parts, left = box.x, right = box.x + box.w
   // General numbers are rounded to the column instead, as without shrinking.
   if (align.shrink && box.value === undefined) {
-    const line = text.replaceAll('\n', ''), size = Math.max(1, font.size * Math.min(1, inner / ctx.measureText(line).width))
-    return { ...box, type: 's', lines: [line], h, boxH: box.h, indent, left, right, style: { ...box.style, font: { ...font, size } } }
+    const line = text.replaceAll('\n', ''), size = Math.max(1, font.size * Math.min(1, inner / lineWidth(ctx, box)))
+    return { ...box, ratio: size / font.size, type: 's', lines: [line], h, boxH: box.h, indent, left, right, style: { ...box.style, font: { ...font, size } } }
   }
   if (stretches(align.h)) {
-    const paragraphs = type === 'n' ? [[fitNumber(ctx, box, inner)]] : text.split('\n').map(p => wrap(ctx, p, inner))
+    const paragraphs = type === 'n' ? [[fitNumber(ctx, box, inner)]] : text.split('\n').map(p => wrap(ctx, p, inner, shown(box.h, font)))
     lines = paragraphs.flat()
     parts = stretchLines(ctx, paragraphs, inner, align.h, align.lastLine)
   } else if (type === 'n') lines = [fitNumber(ctx, box, inner)]
-  else if (wraps(align)) lines = wrap(ctx, text, inner)
+  else if (wraps(align)) lines = box.runs ? [''] : wrap(ctx, text, inner, shown(box.h, font))
   else {
     lines = [text.replaceAll('\n', '')]
-    const over = ctx.measureText(lines[0]).width - inner
+    const over = lineWidth(ctx, box) - inner
     if (over > 0 && !m && type === 's' && align.h !== 'fill') {
       const free = i => i >= 0 && i < cols.length && !cellAt(r, i)?.text && !blocked.has(r * 16384 + i) && !mergeAt(r, i)
       let toRight = h === 'left' ? over : h === 'center' ? over / 2 : 0, toLeft = h === 'right' ? over : h === 'center' ? over / 2 : 0

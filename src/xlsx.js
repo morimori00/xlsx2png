@@ -9,10 +9,12 @@ import { readFilter } from './filter.js'
 import { digitWidth } from './fonts.js'
 import { builtinPivotStyle, paintPivot, readPivot } from './pivot.js'
 import { loadSlicers } from './slicer.js'
+import { readRuns, runFonts } from './rich.js'
 import { builtinStyle, customStyles, paintTable, readTable } from './table.js'
 import { fillSparklines, readSparklines, sparklineTexts } from './sparkline.js'
 import { builtinFormats, fillsCell, formatColor, formatsZero, formatValue, general } from './format.js'
 import { CellError, parseRange } from './formula.js'
+import { readUnderline } from './text.js'
 import { flag, isOn, kid, kids, number, parseXml } from './xml.js'
 import { loadDiagrams } from './smartart.js'
 
@@ -107,9 +109,6 @@ const PALETTE = `${BASIC} ${BASIC} 800000 008000 000080 808000 800080 008080 C0C
  0066CC CCCCFF 000080 FF00FF FFFF00 00FFFF 800080 800000 008080 0000FF 00CCFF CCFFFF CCFFCC FFFF99 99CCFF FF99CC CC99FF FFCC99
  3366FF 33CCCC 99CC00 FFCC00 FF9900 FF6600 666699 969696 003366 339966 003300 333300 993300 993366 333399 333333 000000 FFFFFF`.split(/\s+/)
 
-/** true for a single line, the name of the other kinds, false for none. */
-const readUnderline = u => !!u && (/^(double|singleAccounting|doubleAccounting)$/.exec(u.attrs.val)?.[0] ?? u.attrs.val !== 'none')
-
 function readStyles(root, theme) {
   const custom = kids(kid(kid(root, 'colors'), 'indexedColors'), 'rgbColor').map(c => c.attrs.rgb?.slice(-6))
   const color = node => {
@@ -189,7 +188,7 @@ const ACROSS = /^(fill|centerContinuous)$/
 // ponytail: a row formatted from end to end must not make the picture too wide
 const MAX_ACROSS = 100
 
-function readSheet(xml, { xfs, digitWidth, color }, strings, date1904, shapes, tables) {
+function readSheet(xml, { xfs, digitWidth, color, font }, strings, rich, date1904, shapes, tables) {
   const cells = [], blockers = [], zeros = [], rowInfo = new Map(), blanks = new Map()
   let row = -1
   const root = parseXml(xml, 'row', node => {
@@ -204,6 +203,10 @@ function readSheet(xml, { xfs, digitWidth, color }, strings, date1904, shapes, t
       const cell = { r: row, c: col, ...value, style }
       if (col >= 16384) continue
       if (cell.type === 'n' && rawValue(c, strings, date1904) === 0) zeros.push([cell, code])
+      // A number format that adds something to the text leaves no place for the runs.
+      const at = c.attrs.t === 's' ? +kid(c, 'v')?.text : NaN
+      const runs = rich.has(at) && cell.text === strings[at] ? rich.get(at) : c.attrs.t === 'inlineStr' && readRuns(kid(c, 'is'), cell.text, { color, font }, unescape)
+      if (runs) cell.runs = runs
       if (cell.text || style.fill || Object.values(style.border).some(Boolean)) cells.push(cell)
       // A formula giving "" looks empty but still stops text overflowing from its neighbours.
       if (!cell.text && kid(c, 'f')) blockers.push(cell)
@@ -389,9 +392,13 @@ export async function readWorkbook(data) {
       if (!target) throw new Error(`Sheet ${JSON.stringify(which)} not found. Available: ${names.map(n => JSON.stringify(n)).join(', ') || '(none)'}`)
       const [sheetXml, stringsXml, stylesXml, themeXml] = await Promise.all([read(target.path), part('sharedStrings'), part('styles'), part('theme')])
       if (sheetXml === null) throw new Error(`Corrupt .xlsx file (${target.path} is missing)`)
-      const strings = []
-      if (stringsXml) parseXml(stringsXml, 'si', si => strings.push(richText(si)))
       const theme = readTheme(themeXml && parseXml(themeXml)), styles = readStyles(stylesXml && parseXml(stylesXml), theme.colors)
+      const strings = [], rich = new Map() // index of a string -> its runs, if it has several fonts
+      if (stringsXml) parseXml(stringsXml, 'si', si => {
+        const text = richText(si), runs = readRuns(si, text, styles, unescape)
+        if (runs) rich.set(strings.length, runs)
+        strings.push(text)
+      })
       const warned = new Set(), warn = message => { if (!warned.has(message)) console.warn(`xlsx2png: ${message}`); warned.add(message) }
 
       const related = await relations(read, target.path), drawing = related.find(r => r.type === 'drawing')?.path, drawingXml = drawing && await read(drawing)
@@ -433,7 +440,7 @@ export async function readWorkbook(data) {
       }))).flat()
       const tableRoots = await decorations('table', root => root), tables = tableRoots.flatMap(root => readTable(root, styles.tableStyle) ?? [])
       const pivots = await decorations('pivotTable', root => readPivot(root, styles.tableStyle))
-      const sheet = readSheet(sheetXml, styles, strings, date1904, shapes, [...tables, ...pivots]), rules = readRules(sheet.root, styles.dxfs, styles.color, styles.readDxf)
+      const sheet = readSheet(sheetXml, styles, strings, rich, date1904, shapes, [...tables, ...pivots]), rules = readRules(sheet.root, styles.dxfs, styles.color, styles.readDxf)
       sheet.filters = [sheet.root, ...tableRoots].flatMap(root => readFilter(root, sheet.rows, sheet.cols))
       delete sheet.root
       // Lists take their items from cells: from the first column of the range, on this sheet if it names none.
@@ -465,7 +472,7 @@ export async function readWorkbook(data) {
         }
         s.items = listed.get(s.range) ?? s.items
       }
-      sheet.fonts = new Set([...sheet.cells.map(c => c.style.font.name), ...theme.fonts])
+      sheet.fonts = new Set([...sheet.cells.map(c => c.style.font.name), ...runFonts(sheet.cells), ...theme.fonts])
       return sheet
     }
   }
