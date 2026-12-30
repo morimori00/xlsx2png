@@ -1,7 +1,7 @@
-import { resolveFont, weightName } from './fonts.js'
+import { resolveFont, SCRIPT_SIZE, weightName } from './fonts.js'
 
 const FALLBACK = 'Arial, "Yu Gothic", YuGothic, Meiryo, "Hiragino Sans", "Noto Sans CJK JP", "Noto Sans JP", sans-serif'
-export const px = font => font.size * 96 / 72
+export const px = font => font.size * 96 / 72 * (font.script ? SCRIPT_SIZE : 1)
 const quote = name => `"${name.replace(/["\\]/g, '\\$&').replace(/[\n\r\f]/g, ' ')}"`
 export const cssFont = f => {
   const { family, weight } = resolveFont(f.name)
