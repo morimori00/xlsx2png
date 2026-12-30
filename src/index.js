@@ -17,7 +17,7 @@ async function loadPictures(shapes, decode) {
 
 async function canvasFactory(model) {
   if (typeof OffscreenCanvas !== 'undefined') {
-    await loadPictures(model.shapes, bytes => createImageBitmap(new Blob([bytes])))
+    await loadPictures([model.background, ...model.shapes], bytes => createImageBitmap(new Blob([bytes])))
     return (w, h) => new OffscreenCanvas(w, h)
   }
   const peer = '@napi-rs/canvas' // a variable, so that browser bundlers do not try to resolve it
@@ -28,7 +28,7 @@ async function canvasFactory(model) {
     throw new Error('No canvas available. In Node, run: npm install @napi-rs/canvas', { cause })
   }
   await loadOfficeFonts(napi.GlobalFonts, [...model.fonts])
-  await loadPictures(model.shapes, bytes => napi.loadImage(bytes))
+  await loadPictures([model.background, ...model.shapes], bytes => napi.loadImage(bytes))
   return napi.createCanvas
 }
 

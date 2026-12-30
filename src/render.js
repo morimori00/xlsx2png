@@ -93,6 +93,12 @@ export function renderSheet(sheet, createCanvas, scale) {
   ctx.scale(scale, scale)
   ctx.translate(1, 1) // room for borders on the outer edge
 
+  if (sheet.background?.image) {
+    // The tiles start at A1, one pixel of the picture to one of the sheet; the resolution stored in the file is ignored.
+    ctx.fillStyle = ctx.createPattern(sheet.background.image, 'repeat')
+    ctx.fillRect(0, 0, X.at(-1) + 1, Y.at(-1) + 1)
+  }
+
   // Boxes to draw: every visible cell, with merges folded into their top-left cell.
   const boxes = []
   for (const cell of cells) {
