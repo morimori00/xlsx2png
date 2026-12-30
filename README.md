@@ -69,7 +69,7 @@ All 60 built-in table styles and custom ones, with header and total rows, banded
 
 ### Shapes, groups and pictures
 
-Rectangles, rounded rectangles, ellipses, triangles, diamonds, block arrows, chevrons, common flowchart symbols, rectangular callouts, lines, arrows and text boxes with their fills, outlines and dashes; groups, also nested, turned, flipped and scaled; PNG, JPEG and GIF pictures. Text in shapes breaks into lines where Excel breaks it, Japanese punctuation rules included. [shapes.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/shapes.xlsx)
+All preset shapes of Excel (rectangles, block arrows, flowchart symbols, stars, callouts, ...), lines, arrows and text boxes with their fills, outlines and dashes; groups, also nested, turned, flipped and scaled; PNG, JPEG and GIF pictures. Text in shapes breaks into lines where Excel breaks it, Japanese punctuation rules included. [shapes.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/shapes.xlsx)
 
 ![Shapes, grouped shapes and pictures](https://raw.githubusercontent.com/morimori00/xlsx2png/main/docs/samples/shapes.png)
 
@@ -88,7 +88,7 @@ Japanese fonts, era dates (令和), weekdays, ▲ for negative numbers, and line
 ## Limits
 
 - Not drawn: waterfall, treemap and the other chart types added in Excel 2016, surface charts, error bars, chart data tables, non-linear trendlines, EMF/WMF pictures, pivot table styles, filter buttons, shadows, cell text at angles other than 90° (it is drawn level). A cell with several text styles is drawn in one style.
-- Simplified: 3-D charts are flat, pie-of-pie is a plain pie, other shapes become their bounding rectangle, curved connectors are straight.
+- Simplified: 3-D charts are flat, pie-of-pie is a plain pie, freeform shapes become their bounding rectangle, curved connectors are straight.
 - Formulas are not recalculated. Cells show the result stored in the file, and are empty without one.
 - Conditional formats know about 110 functions. `TODAY()` is the day you render.
 - Chart types and conditions that cannot be handled are skipped with a `console.warn('xlsx2png: ...')`.

@@ -53,7 +53,7 @@ await writeFile('out.png', await sheetToPng(await readFile('book.xlsx'), { sheet
 
 ### 図形、グループ、画像
 
-四角形、角丸、楕円、三角形、ひし形、ブロック矢印、山形、フローチャートの主な記号、四角形の吹き出し、直線、矢印、テキストボックス。グループは入れ子、回転、反転、拡大縮小に対応します。画像はPNG、JPEG、GIFです。図形内の文字は、禁則処理も含めてExcelと同じ位置で折り返します。[shapes.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/shapes.xlsx)
+Excel のすべての基本図形（四角形、ブロック矢印、フローチャート、星、吹き出しなど）、直線、矢印、テキストボックス。グループは入れ子、回転、反転、拡大縮小に対応します。画像はPNG、JPEG、GIFです。図形内の文字は、禁則処理も含めてExcelと同じ位置で折り返します。[shapes.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/shapes.xlsx)
 
 ![図形、グループ、画像](https://raw.githubusercontent.com/morimori00/xlsx2png/main/docs/samples/shapes.png)
 
@@ -76,7 +76,7 @@ await writeFile('out.png', await sheetToPng(await readFile('book.xlsx'), { sheet
 - グラフ: 棒、折れ線、面、円、ドーナツ、散布図、バブル、レーダー、株価、複合（第2軸）。3-D は平面で、補助円グラフ付きの円は普通の円で描きます。誤差範囲、データテーブル、線形以外の近似曲線は描きません。項目軸が複数段のときは最も内側の段だけを表示します。
 - 条件付き書式: 値、数式、文字列、日付、重複、上位/下位、平均、カラースケール、データバー、アイコン。数式はよく使う関数（`AND`、`COUNTIF`、`WEEKDAY`、`TODAY`、`VLOOKUP` など約110個）を計算します。`TODAY()` は変換した日の日付です。
 - 描けないグラフと計算できない条件は飛ばし、`console.warn` に `xlsx2png: ...` と出します。
-- 上記以外の図形は外枠の四角形で、折れ線や曲線のコネクタは直線で描きます。影と縦書きは再現しません。
+- フリーフォームの図形は外枠の四角形で、折れ線や曲線のコネクタは直線で描きます。影と縦書きは再現しません。
 - 数式は再計算せず、ファイルに保存済みの計算結果を表示します。結果が保存されていないセルは空になります。
 - 画像は1辺16384pxまでです。超える場合はエラーになるので `scale` を下げてください。
 - 動作環境: Node 21.2以上、または `OffscreenCanvas` と `DecompressionStream('deflate-raw')` があるブラウザ。

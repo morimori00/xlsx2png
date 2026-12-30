@@ -1,72 +1,55 @@
-// Outlines of preset shapes, from presetShapeDefinitions.xml of ECMA-376 Part 1. Everything is a fraction of the width or height.
-const clamp = (n, low, high) => Math.min(high, Math.max(low, n))
-/** An adjustment, which is in 1/100000 of the shorter side, as a fraction of the width. */
-const across = (w, h, value, max = 1) => w ? clamp(value / 100000 * Math.min(w, h) / w, 0, max) : 0
+// Calculates the preset shapes of src/presets.js (ECMA-376 Part 1, 20.1.9).
+import presets from './presets.js'
 
-// Every shape: (w, h, adjustments) -> [corners, box of the text: left, top, right, bottom]
-const fixed = (points, box) => () => [points, box]
-const mirror = shape => (...args) => { const [points, [l, t, r, b]] = shape(...args); return [points.map(([x, y]) => [1 - x, y]), [1 - r, t, 1 - l, b]] }
-const swap = shape => (w, h, adjust) => { const [points, [l, t, r, b]] = shape(h, w, adjust); return [points.map(([x, y]) => [y, x]), [t, l, b, r]] }
-
-const triangle = (w, h, { adj = 50000 }) => { const x = clamp(adj / 100000, 0, 1); return [[[0, 1], [x, 0], [1, 1]], [x / 2, 0.5, (x + 1) / 2, 1]] }
-const diamond = fixed([[0, 0.5], [0.5, 0], [1, 0.5], [0.5, 1]], [0.25, 0.25, 0.75, 0.75])
-const arrow = (w, h, { adj1 = 50000, adj2 = 50000 }) => {
-  const y = (1 - clamp(adj1 / 100000, 0, 1)) / 2, head = across(w, h, adj2), x = 1 - head
-  return [[[0, y], [x, y], [x, 0], [1, 0.5], [x, 1], [x, 1 - y], [0, 1 - y]], [0, y, x + head * 2 * y, 1 - y]]
+const TURN = Math.PI / 10800000 // angles are in 1/60000 of a degree
+const FORMULAS = {
+  '*/': (x, y, z) => x * y / z, '+-': (x, y, z) => x + y - z, '+/': (x, y, z) => (x + y) / z, '?:': (x, y, z) => x > 0 ? y : z,
+  abs: Math.abs, max: Math.max, min: Math.min, sqrt: Math.sqrt, val: x => x, mod: Math.hypot, pin: (x, y, z) => y < x ? x : y > z ? z : y,
+  sin: (x, y) => x * Math.sin(y * TURN), cos: (x, y) => x * Math.cos(y * TURN), tan: (x, y) => x * Math.tan(y * TURN),
+  at2: (x, y) => Math.atan2(y, x) / TURN, cat2: (x, y, z) => x * Math.cos(Math.atan2(z, y)), sat2: (x, y, z) => x * Math.sin(Math.atan2(z, y))
 }
-const doubleArrow = (w, h, { adj1 = 50000, adj2 = 50000 }) => {
-  const y = (1 - clamp(adj1 / 100000, 0, 1)) / 2, x = across(w, h, adj2, 0.5), l = x - x * 2 * y
-  return [[[0, 0.5], [x, 0], [x, y], [1 - x, y], [1 - x, 0], [1, 0.5], [1 - x, 1], [1 - x, 1 - y], [x, 1 - y], [x, 1]], [l, y, 1 - l, 1 - y]]
-}
+// Bad adjustments and shapes without a width or height must not reach the canvas.
+const sane = n => Number.isFinite(n) ? Math.min(1e6, Math.max(-1e6, n)) : 0
 
-const SHAPES = {
-  __proto__: null, triangle, diamond, flowChartDecision: diamond,
-  rtTriangle: fixed([[0, 1], [0, 0], [1, 1]], [1 / 12, 7 / 12, 7 / 12, 11 / 12]),
-  parallelogram(w, h, { adj = 25000 }) {
-    const x = across(w, h, adj), pad = (1 + 5 * x) / 12
-    return [[[0, 1], [x, 0], [1, 0], [1 - x, 1]], [pad, pad, 1 - pad, 1 - pad]]
-  },
-  trapezoid(w, h, { adj = 25000 }) {
-    const x = across(w, h, adj, 0.5), pad = x * 2 / 3
-    return [[[0, 1], [x, 0], [1 - x, 0], [1, 1]], [pad, pad, 1 - pad, 1]]
-  },
-  hexagon(w, h, { adj = 25000 }) {
-    const x = across(w, h, adj, 0.5), pad = (x > 0.25 ? 1 + 12 * x : 2 + 8 * x) / 24
-    return [[[0, 0.5], [x, 0], [1 - x, 0], [1, 0.5], [1 - x, 1], [x, 1]], [pad, pad, 1 - pad, 1 - pad]]
-  },
-  homePlate(w, h, { adj = 50000 }) {
-    const x = 1 - across(w, h, adj)
-    return [[[0, 0], [x, 0], [1, 0.5], [x, 1], [0, 1]], [0, 0, (x + 1) / 2, 1]]
-  },
-  chevron(w, h, { adj = 50000 }) {
-    const x = across(w, h, adj)
-    return [[[0, 0], [1 - x, 0], [1, 0.5], [1 - x, 1], [0, 1], [x, 0.5]], x < 0.5 ? [x, 0, 1 - x, 1] : [0, 0, 1, 1]]
-  },
-  rightArrow: arrow, leftArrow: mirror(arrow), downArrow: swap(arrow), upArrow: swap(mirror(arrow)),
-  leftRightArrow: doubleArrow, upDownArrow: swap(doubleArrow),
-  wedgeRectCallout(w, h, { adj1 = -20833, adj2 = 62500 }) {
-    // The tip leaves from the side it is nearest to, right or left of the middle.
-    const x = clamp(adj1 / 100000, -100, 100), y = clamp(adj2 / 100000, -100, 100), tip = [x + 0.5, y + 0.5], flat = Math.abs(y) > Math.abs(x)
-    const [a, b] = (flat ? x : y) > 0 ? [7 / 12, 10 / 12] : [2 / 12, 5 / 12], on = (vertical, positive) => vertical === flat && positive === ((flat ? y : x) > 0)
-    return [[[0, 0], ...on(true, false) ? [[a, 0], tip, [b, 0]] : [], [1, 0], ...on(false, true) ? [[1, a], tip, [1, b]] : [],
-      [1, 1], ...on(true, true) ? [[b, 1], tip, [a, 1]] : [], [0, 1], ...on(false, false) ? [[0, b], tip, [0, a]] : []], [0, 0, 1, 1]]
-  },
-  flowChartInputOutput: fixed([[0, 1], [0.2, 0], [1, 0], [0.8, 1]], [0.2, 0, 0.8, 1]),
-  flowChartPreparation: fixed([[0, 0.5], [0.2, 0], [0.8, 0], [1, 0.5], [0.8, 1], [0.2, 1]], [0.2, 0, 0.8, 1]),
-  flowChartManualInput: fixed([[0, 0.2], [1, 0], [1, 1], [0, 1]], [0, 0.2, 1, 1]),
-  flowChartManualOperation: fixed([[0, 0], [1, 0], [0.8, 1], [0.2, 1]], [0.2, 0, 0.8, 1]),
-  // Half an ellipse at either end, in 32 steps each.
-  flowChartTerminator: fixed(Array.from({ length: 66 }, (_, i) => {
-    const angle = ((i - (i > 32)) / 32 - 0.5) * Math.PI, r = 3475 / 21600
-    return [(i > 32 ? r : 1 - r) + Math.cos(angle) * r, 0.5 + Math.sin(angle) / 2]
-  }), [1018 / 21600, 3163 / 21600, 20582 / 21600, 18437 / 21600]),
-  flowChartOffpageConnector: fixed([[0, 0], [1, 0], [1, 0.8], [0.5, 1], [0, 0.8]], [0, 0, 1, 0.8])
+/**
+ * A preset shape in its size in px, without its flips, or null if it is unknown: { box: [left, top, right, bottom] of the text,
+ * paths: [{ fill, stroke, trace(ctx) }] }. fill: undefined, or 'none', 'darken', 'darkenLess', 'lighten' or 'lightenLess'.
+ */
+export function outline(kind, adjust, w, h) {
+  const start = /^\w+$/.test(kind) ? presets.indexOf(`\n${kind}|`) + 1 : 0
+  if (!start) return null
+  const [, defaults, guides, box, ...paths] = presets.slice(start, presets.indexOf('\n', start)).split('|')
+  const values = new Map(Object.entries({ w, h, l: 0, t: 0, r: w, b: h, hc: w / 2, vc: h / 2, ss: Math.min(w, h), ls: Math.max(w, h),
+    cd2: 10800000, cd4: 5400000, cd8: 2700000, '3cd4': 16200000, '3cd8': 8100000, '5cd8': 13500000, '7cd8': 18900000 }))
+  const value = token => {
+    const [, side, part] = /^([wh]|ss)d(\d+)$/.exec(token) ?? []
+    return values.get(token) ?? (side ? values.get(side) / part : +token)
+  }
+  for (const [name, standard] of defaults ? defaults.split(',').map(g => g.split(' ')) : []) values.set(name, adjust[name] ?? +standard)
+  for (const [name, formula, ...args] of guides ? guides.split(',').map(g => g.split(' ')) : []) values.set(name, FORMULAS[formula](...args.map(value)))
+  return { box: box ? box.split(' ').map(token => sane(value(token))) : [0, 0, w, h], paths: paths.map(path => readPath(path, value, w, h)) }
 }
 
-/** [corners, text box] of a preset shape, or undefined for any other. */
-export function outline({ kind, adjust, flipH, flipV }, w, h) {
-  let shape = SHAPES[kind]
-  if (shape && flipH) shape = mirror(shape)
-  if (shape && flipV) shape = swap(mirror(swap(shape)))
-  return shape?.(w, h, adjust)
+function readPath(path, value, w, h) {
+  const [head, ...commands] = ` ${path}`.split(/ (?=[MLAQCZ]\b)/), own = Object.fromEntries(head ? head.trim().split(' ').map(a => a.split('=')) : [])
+  const sx = own.w ? w / own.w : 1, sy = own.h ? h / own.h : 1
+  const trace = ctx => {
+    let x = 0, y = 0
+    for (const command of commands) {
+      const [letter, ...tokens] = command.split(' '), n = tokens.map(value)
+      if (letter === 'Z') { ctx.closePath(); continue }
+      if (letter === 'A') {
+        // The angles are those seen from the centre; a canvas wants them as if the ellipse were a circle.
+        const [rx, ry] = n, eccentric = a => { const e = Math.atan2(rx * Math.sin(a), ry * Math.cos(a)); return e + 2 * Math.PI * Math.round((a - e) / (2 * Math.PI)) }
+        const from = sane(eccentric(n[2] * TURN)), to = sane(eccentric((n[2] + n[3]) * TURN)), cx = x - rx * Math.cos(from), cy = y - ry * Math.sin(from)
+        ctx.ellipse(sane(cx * sx), sane(cy * sy), Math.abs(sane(rx * sx)), Math.abs(sane(ry * sy)), 0, from, to, to < from)
+        x = cx + rx * Math.cos(to)
+        y = cy + ry * Math.sin(to)
+        continue
+      }
+      ;[x, y] = n.slice(-2)
+      ctx[{ M: 'moveTo', L: 'lineTo', Q: 'quadraticCurveTo', C: 'bezierCurveTo' }[letter]](...n.map((v, i) => sane(v * (i % 2 ? sy : sx))))
+    }
+  }
+  return { fill: own.fill, stroke: own.stroke !== 'false', trace }
 }
