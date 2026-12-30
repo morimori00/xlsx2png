@@ -42,7 +42,7 @@ style = {
   font: { name, size /* pt */, bold, italic, underline, strike, color /* '#rrggbb' */ },
   fill: '#rrggbb' | null,
   border: { left, right, top, bottom, up?, down? },  // each { style, color } | null; style = the OOXML name; up, down: diagonals
-  align: { h, v, wrap, indent }          // OOXML names; h defaults to 'general', v to 'bottom'
+  align: { h, v, wrap, indent, rotation? } // OOXML names; h defaults to 'general', v to 'bottom'; rotation: textRotation, if not 0
 }
 ```
 
@@ -78,6 +78,7 @@ including the Japanese ids 27-36 and 50-58. An unsupported code falls back to Ge
 - `general` alignment: numbers right, booleans/errors centre, text left. Vertical top/center/bottom.
 - Unwrapped text overflows into empty neighbours as in Excel and is clipped by non-empty ones; numbers that do
   not fit are rounded (General), squeezed a little (substitute fonts are often wider), then become `###`. Wrapped text breaks on spaces, between CJK characters and on `\n`; auto-height rows grow.
+- Text turned by 90 degrees (`textRotation` 90, 180) or stacked (255) stays in its cell; its auto-height rows grow. Other angles are drawn level.
 - Merges are drawn as one box, with the border taken from the outer cells.
 - Borders: hair/thin 1px, medium 2px, thick 3px, double, dashed and dotted variants. Diagonal ones cross the whole merge.
 - Append sensible CJK-capable fallbacks to the font family; quote and escape the font name.
@@ -127,7 +128,7 @@ Target look: Excel on Windows 11. Fonts are never bundled (licence).
 
 ## Out of scope for 0.1
 
-Surface and chartex charts, error bars, EMF/WMF pictures, shadows, pivot table styles, filter buttons, rotated text, pattern/gradient fills (use the solid colour), `.xls`.
+Surface and chartex charts, error bars, EMF/WMF pictures, shadows, pivot table styles, filter buttons, cell text at other angles than 90 degrees, pattern/gradient fills (use the solid colour), `.xls`.
 
 ## Working rules
 

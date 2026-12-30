@@ -144,7 +144,7 @@ function readStyles(root, theme) {
       style: {
         font: fonts[fontId] ?? fonts[0], fill: fills[fillId] ?? null,
         border: borders[borderId] ?? { left: null, right: null, top: null, bottom: null },
-        align: { h: a.horizontal ?? 'general', v: a.vertical ?? 'bottom', wrap: isOn(a.wrapText), indent: number(a.indent, 0) }
+        align: { h: a.horizontal ?? 'general', v: a.vertical ?? 'bottom', wrap: isOn(a.wrapText), indent: number(a.indent, 0), ...(number(a.textRotation, 0) && { rotation: +a.textRotation }) }
       }
     }
   })

@@ -12,6 +12,11 @@ const DASH = { hair: [1, 1], dotted: [2, 2], dashDotDot: [6, 2, 2, 2, 2, 2], das
 const thickness = s => s === 'double' || s === 'thick' ? 3 : /^(medium|slant)/.test(s) ? 2 : 1
 const dashes = s => DASH[s] ?? DASH[s.replace(/^(medium|slant)D/, 'd')]
 
+/** 'up' or 'down' for text turned by 90 degrees, 'stacked' for upright letters below each other. Other angles are drawn level. */
+const direction = align => ({ 90: 'up', 180: 'down', 255: 'stacked' })[align.rotation]
+/** The letters of stacked text, with their combining marks; no more than `height` px can show. */
+const letters = (text, height) => text.slice(0, Math.ceil(height)).match(/[^\n]\p{M}*/gu) ?? []
+
 /** Text for a number in `width` px: as is, General rounded to fit, or "###". */
 function fitNumber(ctx, { text, value }, width) {
   // Substitute fonts are often a little wider than the original, so allow squeezing before giving up.
@@ -62,10 +67,17 @@ export function renderSheet(sheet, createCanvas, scale) {
   const topLeft = new Map(merges.map(m => [m.r * 16384 + m.c, m]))
 
   // Rows without a stored height grow to fit their text; as in Excel, merged cells do not count.
-  for (const { r, c, text, style: { font, align } } of cells) {
+  for (const { r, c, type, text, style: { font, align } } of cells) {
     if (!sheet.autoRows[r] || !text || !cols[c] || mergeAt(r, c)) continue
+    const turned = direction(align)
     let lines = 1
-    if (align.wrap) {
+    if (turned === 'stacked') lines = letters(text, 546).length
+    else if (turned) {
+      measure.font = cssFont(font)
+      const longest = turnedLines(measure, type, text, align, Infinity).reduce((max, line) => Math.max(max, measure.measureText(line).width), 0)
+      rows[r] = Math.min(546, Math.max(rows[r], Math.ceil(longest) + 2 * PAD))
+      continue
+    } else if (align.wrap) {
       measure.font = cssFont(font)
       lines = wrap(measure, text, cols[c] - 2 * PAD - align.indent * 9).length
     }
@@ -141,7 +153,7 @@ function extendColumns(ctx, { cells, merges, rows, defaultCol }, cols, X, limit)
   for (const cell of cells) if (cell.text && !(last.get(cell.r)?.c > cell.c)) last.set(cell.r, cell)
   const end = cols.length + MAX_EXTRA_COLS
   for (const { r, c, type, text, style: { font, align } } of last.values()) {
-    if (type !== 's' || align.wrap || !rows[r] || !cols[c] || !['general', 'left', 'center'].includes(align.h)) continue
+    if (type !== 's' || align.wrap || direction(align) || !rows[r] || !cols[c] || !['general', 'left', 'center'].includes(align.h)) continue
     if (merges.some(m => r >= m.r && r <= m.r2 && m.c2 >= c)) continue
     ctx.font = cssFont(font)
     const over = ctx.measureText(text.replaceAll('\n', '')).width + 2 * PAD + align.indent * 9 - cols[c]
@@ -153,8 +165,24 @@ function extendColumns(ctx, { cells, merges, rows, defaultCol }, cols, X, limit)
   }
 }
 
+const turnedLines = (ctx, type, text, align, width) => align.wrap && type === 's' ? wrap(ctx, text, width) : [text.replaceAll('\n', '')]
+
+/** Lays out turned text as level text in a box on its side, which drawText turns; stacked text as one letter per line. */
+function layoutTurned(ctx, box, turned) {
+  const { type, text, w, h: height, style: { font, align } } = box, stacked = turned === 'stacked', up = turned === 'up'
+  const side = { left: 'left', right: 'right', general: stacked ? 'center' : up ? 'right' : 'left' }[align.h] ?? 'center'
+  if (stacked) return { ...box, type: 's', lines: letters(text, height), h: side, boxH: height, indent: 0, left: box.x, right: box.x + w }
+  ctx.font = cssFont(font)
+  const h = { top: up ? 'right' : 'left', bottom: up ? 'left' : 'right' }[align.v] ?? 'center'
+  const v = { left: up ? 'top' : 'bottom', right: up ? 'bottom' : 'top' }[side] ?? 'center'
+  const lines = turnedLines(ctx, type, text, align, Math.max(1, height - 2 * PAD))
+  return { ...box, turn: up ? [box.x, box.y + height, -Math.PI / 2] : [box.x + w, box.y, Math.PI / 2],
+    type: 's', lines, h, style: { font, align: { ...align, v } }, x: 0, y: 0, w: height, boxH: w, indent: 0, left: 0, right: height }
+}
+
 function layoutText(ctx, box, { X, cols, cellAt, mergeAt, blocked, covered }) {
-  const { r, c, c2, m, type, text, style: { font, align } } = box
+  const { r, c, c2, m, type, text, style: { font, align } } = box, turned = direction(align)
+  if (turned) return layoutTurned(ctx, box, turned)
   ctx.font = cssFont(font)
   const h = align.h === 'general' ? { n: 'right', b: 'center', e: 'center', s: 'left' }[type]
     : { center: 'center', centerContinuous: 'center', distributed: 'center', right: 'right' }[align.h] ?? 'left'
@@ -176,9 +204,10 @@ function layoutText(ctx, box, { X, cols, cellAt, mergeAt, blocked, covered }) {
   return { ...box, lines, h, boxH: box.h, indent, inner, left, right }
 }
 
-function drawText(ctx, { x, y, w, boxH, h, lines, indent, inner, left, right, type, style: { font, align } }) {
+function drawText(ctx, { x, y, w, boxH, h, lines, indent, inner, left, right, type, turn, style: { font, align } }) {
   const line = lineHeight(font), total = lines.length * line
   ctx.save()
+  if (turn) { ctx.translate(turn[0], turn[1]); ctx.rotate(turn[2]) }
   ctx.beginPath()
   ctx.rect(left, y, right - left, boxH)
   ctx.clip()

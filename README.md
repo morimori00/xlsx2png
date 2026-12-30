@@ -75,7 +75,7 @@ Rectangles, rounded rectangles, ellipses, lines, arrows and text boxes with thei
 
 ### Cells
 
-Number and date formats, fonts, fills, borders (diagonal ones too), alignment, indents, merged cells, wrapping, column widths and row heights, hidden rows and columns, gridlines, theme colours. [cells.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/cells.xlsx)
+Number and date formats, fonts, fills, borders (diagonal ones too), alignment, indents, vertical text (turned by 90° or stacked), merged cells, wrapping, column widths and row heights, hidden rows and columns, gridlines, theme colours. [cells.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/cells.xlsx)
 
 ![Number formats, fonts, borders, fills and merged cells](https://raw.githubusercontent.com/morimori00/xlsx2png/main/docs/samples/cells.png)
 
@@ -87,7 +87,7 @@ Japanese fonts, era dates (令和), weekdays, ▲ for negative numbers, and line
 
 ## Limits
 
-- Not drawn: waterfall, treemap and the other chart types added in Excel 2016, surface charts, error bars, chart data tables, non-linear trendlines, EMF/WMF pictures, pivot table styles, filter buttons, rotated cell text, shadows. A cell with several text styles is drawn in one style.
+- Not drawn: waterfall, treemap and the other chart types added in Excel 2016, surface charts, error bars, chart data tables, non-linear trendlines, EMF/WMF pictures, pivot table styles, filter buttons, shadows, cell text at angles other than 90° (it is drawn level). A cell with several text styles is drawn in one style.
 - Simplified: 3-D charts are flat, pie-of-pie is a plain pie, other shapes become their bounding rectangle, curved connectors are straight.
 - Formulas are not recalculated. Cells show the result stored in the file, and are empty without one.
 - Conditional formats know about 110 functions. `TODAY()` is the day you render.

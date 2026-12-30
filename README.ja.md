@@ -59,7 +59,7 @@ await writeFile('out.png', await sheetToPng(await readFile('book.xlsx'), { sheet
 
 ### セル
 
-数値と日付の表示形式、フォント、塗りつぶし、テーマ色、罫線（斜め線を含む）、配置、結合、折り返し、列幅と行の高さ、非表示の行と列、目盛線。[cells.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/cells.xlsx)
+数値と日付の表示形式、フォント、塗りつぶし、テーマ色、罫線（斜め線を含む）、配置、縦向きの文字（90°の回転、縦書き）、結合、折り返し、列幅と行の高さ、非表示の行と列、目盛線。[cells.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/cells.xlsx)
 
 ![セルの書式](https://raw.githubusercontent.com/morimori00/xlsx2png/main/docs/samples/cells.png)
 
@@ -71,7 +71,7 @@ await writeFile('out.png', await sheetToPng(await readFile('book.xlsx'), { sheet
 
 ## 制限
 
-非対応: ウォーターフォールやツリーマップなど新しい種類のグラフ、等高線グラフ、EMF/WMF形式の画像、ピボットテーブルのスタイル、フィルターのボタン、文字の回転、セル内の一部だけ変えた書式（1つの書式で描きます）、`.xls` / `.xlsb`、パスワード付きファイル。
+非対応: ウォーターフォールやツリーマップなど新しい種類のグラフ、等高線グラフ、EMF/WMF形式の画像、ピボットテーブルのスタイル、フィルターのボタン、90°以外の角度に回転したセルの文字（水平に描きます）、セル内の一部だけ変えた書式（1つの書式で描きます）、`.xls` / `.xlsb`、パスワード付きファイル。
 
 - グラフ: 棒、折れ線、面、円、ドーナツ、散布図、バブル、レーダー、株価、複合（第2軸）。3-D は平面で、補助円グラフ付きの円は普通の円で描きます。誤差範囲、データテーブル、線形以外の近似曲線は描きません。項目軸が複数段のときは最も内側の段だけを表示します。
 - 条件付き書式: 値、数式、文字列、日付、重複、上位/下位、平均、カラースケール、データバー、アイコン。数式はよく使う関数（`AND`、`COUNTIF`、`WEEKDAY`、`TODAY`、`VLOOKUP` など約110個）を計算します。`TODAY()` は変換した日の日付です。
