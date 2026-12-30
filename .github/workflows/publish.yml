@@ -1,9 +1,8 @@
-# Publishes to npm when a tag such as v0.1.1 is pushed, or when release.yml starts it on one. No token: npm trusts this workflow (trusted publishing).
+# Publishes to npm when a tag such as v0.1.1 is pushed. No token: npm trusts this workflow (trusted publishing).
 name: Publish
 on:
   push:
     tags: ['v*']
-  workflow_dispatch:
 permissions:
   contents: read
   id-token: write
