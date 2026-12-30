@@ -1,3 +1,4 @@
+import { amount, drawPie3d, drawPlot3d, readView, scene3d } from './chart3d.js'
 import { seriesColor } from './color.js'
 import { baseFont, drawTextBox, emu, layoutText, readFill, readFont, readLine, readText, stroke } from './drawing.js'
 import { lineHeight } from './fonts.js'
@@ -84,7 +85,7 @@ function readSeries(node, { type, theme, font, lookup, labels, date1904, vary, s
   if (type === 'scatterChart' && style === 'marker' && !kid(props, 'ln')) main.line = null
   return {
     index, order: num(node, 'order', index), name: seriesName(node, lookup), ...main, points, vary, color: i => points.get(i) ?? (vary ? { ...main, fill: seriesColor(i, theme.colors) } : main),
-    marker: marker(kid(node, 'marker'), lineLike ? main.line ?? color : color), smooth: lineLike && type !== 'radarChart' && on(node, 'smooth', theme), explosion: num(node, 'explosion', 0),
+    shape: val(node, 'shape'), marker: marker(kid(node, 'marker'), lineLike ? main.line ?? color : color), smooth: lineLike && type !== 'radarChart' && on(node, 'smooth', theme), explosion: num(node, 'explosion', 0),
     cats: cats && { ...cats, text: shown(cats, date1904) }, values: vals.values.map(v => typeof v === 'number' ? v : null), codes: vals.codes,
     range: kids(kid(find(node, 'datalabelsRange'), 'dlblRangeCache'), 'pt').reduce((a, p) => { a[number(p.attrs.idx, 0)] = kid(p, 'v')?.text; return a }, {}),
     sizes: readData(kid(node, 'bubbleSize'), lookup)?.values, labels: readLabels(kid(node, 'dLbls'), theme, font, labels),
@@ -113,9 +114,10 @@ export function readChart(root, theme, lookup, warn) {
   const groups = []
   for (const node of plot?.kids ?? []) {
     if (!/Chart$/.test(node.name)) continue
-    const type = node.name.replace('3D', '')
+    // A line in 3-D is a ribbon with a fill, so it is read like an area.
+    const solid = node.name.includes('3D'), type = node.name === 'line3DChart' ? 'areaChart' : node.name.replace('3D', '')
     if (!TYPES.includes(type)) { warn(`chart type not supported: ${node.name}`); continue }
-    if (type !== node.name || type === 'ofPieChart') warn(`${node.name} is drawn as a flat ${type === 'ofPieChart' ? 'pie' : type.replace('Chart', '')} chart`)
+    if (type === 'ofPieChart') warn(`${node.name} is drawn as a flat pie chart`)
     const pie = /pie|doughnut/i.test(type), series = kids(node, 'ser'), vary = on(node, 'varyColors', theme) && (pie || series.length === 1), labels = readLabels(kid(node, 'dLbls'), theme, font, null)
     const style = val(node, 'scatterStyle') ?? val(node, 'radarStyle')
     const context = { type, theme, font, lookup, labels, date1904, vary: vary && !['lineChart', 'scatterChart', 'radarChart'].includes(type), style, markers: type === 'lineChart' ? isOn(val(node, 'marker', '0')) : type === 'scatterChart' ? style !== 'line' && style !== 'smooth' : style === 'marker' }
@@ -123,6 +125,7 @@ export function readChart(root, theme, lookup, warn) {
     groups.push({
       type, series: series.map(s => readSeries(s, context)).sort((a, b) => a.order - b.order), horizontal: val(node, 'barDir') === 'bar', grouping: val(node, 'grouping', 'standard'), filled: style === 'filled',
       gap: num(node, 'gapWidth', 150) / 100, overlap: num(node, 'overlap', 0) / 100, start: num(node, 'firstSliceAng', 0), hole: type === 'doughnutChart' ? num(node, 'holeSize', 50) / 100 : 0, bubble: num(node, 'bubbleScale', 100) / 100,
+      solid, ribbon: node.name === 'line3DChart', deep: solid && val(node, 'grouping', type === 'barChart' ? 'clustered' : 'standard') === 'standard', gapDepth: amount(node, 'gapDepth', 150, 0, 500) / 100, shape: val(node, 'shape', 'box'),
       axes: kids(node, 'axId').map(a => a.attrs.val), high: high && readLine(kid(kid(high, 'spPr'), 'ln'), theme, '#000000', 1),
       bars: bars && ['upBars', 'downBars'].map((n, i) => { const p = kid(kid(bars, n), 'spPr'); return { fill: readFill(p, theme, i ? '#404040' : '#ffffff'), ...readLine(kid(p, 'ln'), theme, '#000000', 1) } })
     })
@@ -139,6 +142,7 @@ export function readChart(root, theme, lookup, warn) {
     title = { layout: null, overlay: false, rotation: null, ...title, text: [{ align: 'center', runs: [{ text: all.length === 1 && all[0].name || 'グラフ タイトル', font: { ...base, name: base.ea } }] }] }
   }
   return {
+    view: groups.every(g => g.solid) ? readView(chart, theme, groups.some(g => g.horizontal), groups[0].type === 'pieChart') : null,
     date1904, font, title, groups, axes: new Map(plot.kids.filter(k => /Ax$/.test(k.name)).map(k => readAxis(k, theme, font, lookup)).map(a => [a.id, a])),
     layout: readLayout(plot), plot: { fill: readFill(kid(plot, 'spPr'), theme), ...readLine(kid(kid(plot, 'spPr'), 'ln'), theme) }, blanks: val(chart, 'dispBlanksAs', theme.excel2007 ? 'gap' : 'zero'),
     fill: readFill(props, theme, '#ffffff'), ...readLine(kid(props, 'ln'), theme, '#868686', 1), rounded: on(root, 'roundedCorners', theme),
@@ -149,10 +153,10 @@ export function readChart(root, theme, lookup, warn) {
 // ---- Drawing ----
 
 const named = (font, text) => ({ ...font, name: /[^\0-\u024f]/.test(text) ? font.ea : font.latin })
-const widthOf = (ctx, font, text) => { ctx.font = cssFont(named(font, text)); return ctx.measureText(text).width }
+export const widthOf = (ctx, font, text) => { ctx.font = cssFont(named(font, text)); return ctx.measureText(text).width }
 
 /** One line of text whose middle is at (x, y); align as in canvas. */
-function label(ctx, font, text, x, y, align = 'center', angle = 0) {
+export function label(ctx, font, text, x, y, align = 'center', angle = 0) {
   ctx.save()
   ctx.translate(x, y)
   ctx.rotate(angle * Math.PI / 180)
@@ -184,8 +188,9 @@ function valueScale(axis, low, high, length) {
   if (min === max) max = min + 1
   if (min > max) [min, max] = [max - 1, max]
   const room = max - min, count = Math.min(10, Math.max(1, Math.floor(length / Math.max(18, lineHeight(named(axis.font, '0')) * 0.95))))
-  // Excel leaves at least 5% free beyond the data.
-  const top = axis.max === undefined && max > 0 ? max + room * 0.05 : max, bottom = axis.min === undefined && min < 0 ? min - room * 0.05 : axis.min === undefined && min > 0 ? min - room / 2 : min
+  // Excel leaves at least 5% free beyond the data, in 3-D only if there are values on both sides of zero.
+  const free = axis.solid && low * high >= 0 ? 0 : room * 0.05
+  const top = axis.max === undefined && max > 0 ? max + free : max, bottom = axis.min === undefined && min < 0 ? min - free : axis.min === undefined && min > 0 ? min - room / 2 : min
   const step = axis.major > 0 && (top - bottom) / axis.major < 1000 ? axis.major : nice(top - bottom, count)
   if (axis.max === undefined) max = Math.ceil(top / step - 1e-9) * step
   if (axis.min === undefined) min = Math.floor(bottom / step + 1e-9) * step
@@ -251,7 +256,7 @@ function trace(ctx, points, smooth, move = true) {
 }
 
 /** Text of a data label, or '' for none. */
-function labelText(l, s, i, share) {
+export function labelText(l, s, i, share) {
   if (!l) return ''
   const code = l.code ?? s.codes[i] ?? 'General', v = s.values[i]
   if (l.text?.length) {
@@ -261,7 +266,7 @@ function labelText(l, s, i, share) {
   return [l.range && s.range?.[i], l.series && s.name, l.category && (s.cats?.text[i] ?? String(i + 1)), l.value && v !== null && formatValue(v, l.code ?? code), l.size && s.sizes?.[i] !== undefined && general(s.sizes[i]),
     l.percent && share !== undefined && formatValue(share, l.code && /%/.test(l.code) ? l.code : '0%')].filter(t => typeof t === 'string' && t !== '').join(l.separator ?? ', ')
 }
-const drawLabels = (ctx, { size: [w, h] }, labels) => {
+export const drawLabels = (ctx, { size: [w, h] }, labels) => {
   // A label that was moved by hand stores how far, as a fraction of the chart.
   for (const [l, text, x, y, align] of labels) drawLabel(ctx, l, text, x + (l.layout?.x ?? 0) * w, y + (l.layout?.y ?? 0) * h, align)
 }
@@ -306,7 +311,7 @@ export function drawChart(ctx, m, w, h) {
   const round = m.groups.filter(g => /pie|doughnut/i.test(g.type)), radar = m.groups.filter(g => g.type === 'radarChart'), flat = m.groups.filter(g => !round.includes(g) && !radar.includes(g))
   const fixed = m.layout && m.layout.w > 0 && m.layout.h > 0 && { l: m.layout.x * w, t: m.layout.y * h, r: (m.layout.x + m.layout.w) * w, b: (m.layout.y + m.layout.h) * h }
   if (flat.length) drawPlot(ctx, m, flat, fixed || area, !!fixed && m.layout.inner)
-  for (const g of round) drawPie(ctx, m, g, fixed || area)
+  for (const g of round) (m.view ? drawPie3d : drawPie)(ctx, m, g, fixed || area)
   if (radar.length) drawRadar(ctx, m, radar, fixed || area)
   ctx.restore()
 }
@@ -387,7 +392,7 @@ function drawPlot(ctx, m, groups, area, inner) {
       for (const g of p.groups) for (const spans of g.spans) for (const s of spans) if (s) { const from = /stacked/i.test(g.grouping) ? s[0] : s[1]; lows.push(Math.min(from, s[1])); highs.push(Math.max(from, s[1])) }
       const least = a => a.reduce((x, y) => Math.min(x, y), Infinity), most = a => a.reduce((x, y) => Math.max(x, y), -Infinity)
       const percent = p.groups.every(g => g.grouping === 'percentStacked')
-      p.ys = valueScale(percent ? { ...p.y, max: p.y.max ?? 1, min: p.y.min ?? (least(lows) < 0 ? -1 : 0) } : p.y, least(lows), most(highs), p.swap ? wide / 2.5 : tall)
+      p.ys = valueScale(percent ? { ...p.y, max: p.y.max ?? 1, min: p.y.min ?? (least(lows) < 0 ? -1 : 0) } : { ...p.y, solid: !!m.view }, least(lows), most(highs), p.swap ? wide / 2.5 : tall)
       p.yCode = p.y.code ?? (percent ? '0%' : series.find(s => s.codes.length)?.codes[0] ?? 'General')
       if (p.scatter) {
         const xs = series.flatMap(s => s.values.map((_, i) => xValue(s, i))).filter(v => v !== null)
@@ -446,13 +451,16 @@ function drawPlot(ctx, m, groups, area, inner) {
   }
 
   const titleRoom = axis => axis.title && !axis.hidden && !axis.title.overlay ? textSize(ctx, axis.title.text, (area.b - area.t) * 0.9)[1] + 4 : 0
-  let plot = { ...area }, axes = []
+  let plot = { ...area }, axes = [], scene = null
   for (let pass = 0; pass < 3; pass++) {
-    measure(plot)
-    axes = all.flatMap(p => [layoutAxis(p, p.x, plot), layoutAxis(p, p.y, plot)])
+    measure(scene?.frame ?? plot)
+    if (m.view) scene = scene3d(ctx, m.view, all, plot)
+    const frame = scene?.frame ?? plot
+    axes = all.flatMap(p => [layoutAxis(p, p.x, frame), layoutAxis(p, p.y, frame)])
+    if (scene) axes.forEach(scene.settle)
     if (inner) break
     plot = { ...area }
-    const room = { l: 0, r: 0, t: 0, b: 0 }
+    const room = { l: 0, r: 0, t: 0, b: 0, ...scene?.room(m) }
     for (const a of axes) {
       const side = a.vertical ? a.far ? 'r' : 'l' : a.far ? 't' : 'b', through = a.edge > 0.001 && a.edge < 0.999
       const length = (a.vertical ? area.r - area.l : area.b - area.t) * (a.vertical ? a.edge : a.edge)
@@ -470,9 +478,15 @@ function drawPlot(ctx, m, groups, area, inner) {
   ctx.rect(plot.l, plot.t, plot.r - plot.l, plot.b - plot.t)
   if (m.plot.fill) { ctx.fillStyle = m.plot.fill; ctx.fill() }
   stroke(ctx, m.plot)
+  const labels = []
+  if (scene) {
+    drawPlot3d(ctx, m, scene3d(ctx, m.view, all, plot), all, axes, labels)
+    // Only the titles of the axes are left to draw.
+    groups = []
+    axes = axes.map(a => ({ ...a, items: [], axis: { ...a.axis, line: null, grid: null } }))
+  }
   for (const a of axes) if (a.axis.grid) for (const t of a.ticks) segment(!a.vertical, t, a.axis.grid)
 
-  const labels = []
   for (const g of groups) {
     const p = all.find(q => q.groups.includes(g))
     /** Canvas point for a place on the category axis (0..1) and a value. */
@@ -525,7 +539,7 @@ function drawPlot(ctx, m, groups, area, inner) {
   drawLabels(ctx, m, labels)
 }
 
-const labelOf = (s, i) => s.labels?.items?.has(i) ? s.labels.items.get(i) : s.labels
+export const labelOf = (s, i) => s.labels?.items?.has(i) ? s.labels.items.get(i) : s.labels
 
 function drawBars(ctx, g, p, point, labels) {
   const stacked = /stacked/i.test(g.grouping), n = stacked ? 1 : g.series.length, overlap = Math.min(0.999, g.overlap), slot = 1 / p.xs.count
