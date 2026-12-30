@@ -146,7 +146,7 @@ function readStyles(root, theme) {
       style: {
         font: fonts[fontId] ?? fonts[0], fill: fills[fillId] ?? null,
         border: borders[borderId] ?? { left: null, right: null, top: null, bottom: null },
-        align: { h: a.horizontal ?? 'general', v: a.vertical ?? 'bottom', wrap: isOn(a.wrapText), indent: number(a.indent, 0), ...(number(a.textRotation, 0) && { rotation: +a.textRotation }), ...(shrinks(a) && { shrink: true }) }
+        align: { h: a.horizontal ?? 'general', v: a.vertical ?? 'bottom', wrap: isOn(a.wrapText), indent: number(a.indent, 0), ...(number(a.textRotation, 0) && { rotation: +a.textRotation }), ...(shrinks(a) && { shrink: true }), ...(/^[12]$/.test(a.readingOrder) && { readingOrder: +a.readingOrder }) }
       }
     }
   })
@@ -238,7 +238,8 @@ function readSheet(xml, { xfs, digitWidth }, strings, date1904, shapes, tables) 
   }
   return {
     root, cols: widths.slice(0, lastCol + 1), rows, autoRows, cells, merges, shapes, blockers: blockers.map(({ r, c }) => ({ r, c })), defaultCol: defaultWidth, plain: xfs[0].style,
-    showGrid: isOn(kid(kid(root, 'sheetViews'), 'sheetView')?.attrs.showGridLines ?? '1')
+    showGrid: isOn(kid(kid(root, 'sheetViews'), 'sheetView')?.attrs.showGridLines ?? '1'),
+    rtl: isOn(kid(kid(root, 'sheetViews'), 'sheetView')?.attrs.rightToLeft)
   }
 }
 

@@ -45,7 +45,7 @@ function readBar(node, color, extended, old) {
   return {
     // Some programs leave the value out in the newer copy of the rule.
     limits: limits(node).map((l, i) => l.value === undefined && !/min|max/i.test(l.type) ? old?.limits[i] ?? l : l), color: fill, hide: !isOn(a.showValue ?? '1'), low: number(a.minLength, extended ? 0 : 10) / 100, high: number(a.maxLength, extended ? 100 : 90) / 100,
-    gradient: isOn(a.gradient ?? '1'), border: color(kid(node, 'borderColor')), axis: extended ? a.axisPosition ?? 'automatic' : 'none', rtl: a.direction === 'rightToLeft',
+    gradient: isOn(a.gradient ?? '1'), border: color(kid(node, 'borderColor')), axis: extended ? a.axisPosition ?? 'automatic' : 'none', rtl: { leftToRight: false, rightToLeft: true }[a.direction],
     negative: extended && !isOn(a.negativeBarColorSameAsPositive) ? color(kid(node, 'negativeFillColor')) ?? '#ff0000' : fill,
     negativeBorder: extended && !isOn(a.negativeBarBorderColorSameAsPositive ?? '1') ? color(kid(node, 'negativeBorderColor')) : color(kid(node, 'borderColor'))
   }
@@ -175,6 +175,7 @@ export function applyRules(sheet, rules, book, name, warn) {
   const { cells, rows, cols, blockers } = sheet, data = book.values(name), found = new Map()
   try {
     for (const rule of rules) {
+      if (rule.bar) rule.bar.rtl ??= !!sheet.rtl // "context" follows the sheet
       let test
       try { test = prepare(rule, book, name) } catch (e) {
         if (e === book.exhausted) throw e

@@ -1,6 +1,7 @@
 import { drawBar, drawIcon } from './conditional.js'
 import { drawShape } from './drawing.js'
 import { lineHeight } from './fonts.js'
+import { isRtl, mirror } from './rtl.js'
 import { cssFont, drawLines, px, wrap } from './text.js'
 
 const MAX_SIDE = 16384, MAX_AREA = 268435456
@@ -36,13 +37,17 @@ function fitNumber(ctx, { text, value }, width) {
 }
 
 export function renderSheet(sheet, createCanvas, scale) {
-  const { cells, merges, showGrid } = sheet
   const cols = [...sheet.cols], rows = [...sheet.rows]
   const measure = createCanvas(1, 1).getContext('2d')
 
   const X = [0]
   for (const w of cols) X.push(X.at(-1) + w)
   extendColumns(measure, sheet, cols, X, MAX_SIDE / scale - 3)
+  if (sheet.rtl) {
+    sheet = mirror(sheet, cols, X)
+    cols.reverse().forEach((w, c) => { X[c + 1] = X[c] + w })
+  }
+  const { cells, merges, showGrid } = sheet
   const byPosition = new Map(cells.map(cell => [cell.r * 16384 + cell.c, cell]))
   const cellAt = (r, c) => byPosition.get(r * 16384 + c)
   const blocked = new Set(sheet.blockers?.map(b => b.r * 16384 + b.c))
@@ -64,7 +69,7 @@ export function renderSheet(sheet, createCanvas, scale) {
     }
   }
   const mergeAt = (r, c) => merged.get(r * 16384 + c)
-  const topLeft = new Map(merges.map(m => [m.r * 16384 + m.c, m]))
+  const topLeft = new Map(merges.map(m => [m.r * 16384 + (m.first ?? m.c), m]))
 
   // Rows without a stored height grow to fit their text; as in Excel, merged cells do not count.
   for (const { r, c, type, text, style: { font, align } } of cells) {
@@ -96,10 +101,10 @@ export function renderSheet(sheet, createCanvas, scale) {
   // Boxes to draw: every visible cell, with merges folded into their top-left cell.
   const boxes = []
   for (const cell of cells) {
-    const m = topLeft.get(cell.r * 16384 + cell.c), { r, c } = cell
+    const m = topLeft.get(cell.r * 16384 + cell.c), { r } = cell, c = m?.c ?? cell.c
     if (!m && mergeAt(r, c)) continue
     const r2 = m?.r2 ?? r, c2 = m?.c2 ?? c
-    const box = { ...cell, m, c2, x: X[c], y: Y[r], w: X[c2 + 1] - X[c], h: Y[r2 + 1] - Y[r] }
+    const box = { ...cell, m, c2, rtl: isRtl(cell), x: X[c], y: Y[r], w: X[c2 + 1] - X[c], h: Y[r2 + 1] - Y[r] }
     if (box.w > 0 && box.h > 0) boxes.push(box)
   }
 
@@ -114,7 +119,7 @@ export function renderSheet(sheet, createCanvas, scale) {
 
   if (showGrid) {
     ctx.fillStyle = '#d4d4d4'
-    const filled = (r, c) => { const m = mergeAt(r, c); return !!cellAt(m?.r ?? r, m?.c ?? c)?.style.fill }
+    const filled = (r, c) => { const m = mergeAt(r, c); return !!cellAt(m?.r ?? r, m?.first ?? m?.c ?? c)?.style.fill }
     for (let r = 0; r < rows.length; r++) {
       if (!rows[r]) continue
       for (let c = 0; c < cols.length; c++) {
@@ -147,17 +152,25 @@ export function renderSheet(sheet, createCanvas, scale) {
   return canvas
 }
 
+/** 'left', 'center' or 'right': where the text of a cell is aligned. */
+function sideOf(type, { h }, rtl) {
+  const start = rtl ? 'right' : 'left'
+  return h === 'general' ? { n: 'right', b: 'center', e: 'center', s: start }[type]
+    : { left: 'left', center: 'center', centerContinuous: 'center', distributed: 'center', right: 'right' }[h] ?? start
+}
+
 /** Adds empty columns for text that runs past the used range, up to `limit` px in total. */
-function extendColumns(ctx, { cells, merges, rows, defaultCol }, cols, X, limit) {
+function extendColumns(ctx, { cells, merges, rows, defaultCol, rtl }, cols, X, limit) {
   const last = new Map() // row -> its rightmost text cell
   for (const cell of cells) if (cell.text && !(last.get(cell.r)?.c > cell.c)) last.set(cell.r, cell)
   const end = cols.length + MAX_EXTRA_COLS
-  for (const { r, c, type, text, style: { font, align } } of last.values()) {
-    if (type !== 's' || align.wrap || align.shrink || direction(align) || !rows[r] || !cols[c] || !['general', 'left', 'center'].includes(align.h)) continue
+  for (const cell of last.values()) {
+    const { r, c, type, text, style: { font, align } } = cell, side = sideOf(type, align, isRtl(cell))
+    if (type !== 's' || align.wrap || align.shrink || direction(align) || !rows[r] || !cols[c] || !['general', 'left', 'center', 'right'].includes(align.h) || side === (rtl ? 'left' : 'right')) continue
     if (merges.some(m => r >= m.r && r <= m.r2 && m.c2 >= c)) continue
     ctx.font = cssFont(font)
     const over = ctx.measureText(text.replaceAll('\n', '')).width + 2 * PAD + align.indent * 9 - cols[c]
-    const need = X[c + 1] + (align.h === 'center' ? over / 2 : over)
+    const need = X[c + 1] + (side === 'center' ? over / 2 : over)
     while (defaultCol && X.at(-1) < need && cols.length < end && X.at(-1) + defaultCol <= limit) {
       cols.push(defaultCol)
       X.push(X.at(-1) + defaultCol)
@@ -184,8 +197,7 @@ function layoutText(ctx, box, { X, cols, cellAt, mergeAt, blocked, covered }) {
   const { r, c, c2, m, type, text, style: { font, align } } = box, turned = direction(align)
   if (turned) return layoutTurned(ctx, box, turned)
   ctx.font = cssFont(font)
-  const h = align.h === 'general' ? { n: 'right', b: 'center', e: 'center', s: 'left' }[type]
-    : { center: 'center', centerContinuous: 'center', distributed: 'center', right: 'right' }[align.h] ?? 'left'
+  const h = sideOf(type, align, box.rtl)
   const indent = align.indent * 9 * (h === 'center' ? 0 : 1)
   const inner = Math.max(1, box.w - 2 * PAD - indent)
   let lines, left = box.x, right = box.x + box.w
@@ -209,7 +221,7 @@ function layoutText(ctx, box, { X, cols, cellAt, mergeAt, blocked, covered }) {
   return { ...box, lines, h, boxH: box.h, indent, inner, left, right }
 }
 
-function drawText(ctx, { x, y, w, boxH, h, lines, indent, inner, left, right, type, turn, style: { font, align } }) {
+function drawText(ctx, { x, y, w, boxH, h, lines, indent, inner, left, right, type, turn, rtl, style: { font, align } }) {
   const line = lineHeight(font), total = lines.length * line
   ctx.save()
   if (turn) { ctx.translate(turn[0], turn[1]); ctx.rotate(turn[2]) }
@@ -219,6 +231,7 @@ function drawText(ctx, { x, y, w, boxH, h, lines, indent, inner, left, right, ty
   ctx.font = cssFont(font)
   ctx.fillStyle = font.color
   ctx.textAlign = h
+  if (rtl) ctx.direction = 'rtl'
   const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } = ctx.measureText('0')
   const tx = h === 'left' ? x + PAD + indent : h === 'right' ? x + w - PAD - indent : x + w / 2 + 0.5
   let ty = align.v === 'top' ? y + 1 : align.v === 'bottom' ? y + boxH - total : y + (boxH - total) / 2
