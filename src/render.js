@@ -1,7 +1,7 @@
 import { drawBar, drawIcon } from './conditional.js'
 import { drawShape } from './drawing.js'
 import { drawButton } from './filter.js'
-import { lineHeight } from './fonts.js'
+import { lineHeight, SCRIPTS } from './fonts.js'
 import { cssFont, drawLines, px, wrap } from './text.js'
 
 const MAX_SIDE = 16384, MAX_AREA = 268435456
@@ -221,15 +221,19 @@ function drawText(ctx, { x, y, w, boxH, h, lines, indent, inner, left, right, ty
   ctx.beginPath()
   ctx.rect(left, y, right - left, boxH)
   ctx.clip()
-  ctx.font = cssFont(font)
+  const plain = { ...font, script: undefined }, height = lineHeight(plain)
+  ctx.font = cssFont(plain)
   ctx.fillStyle = font.color
   ctx.textAlign = h
   const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } = ctx.measureText('0')
+  // Superscript and subscript leave the baseline of the full size; the extra room for superscript is above it.
+  const shift = font.script ? (font.script === 'superscript' ? line - height : 0) - SCRIPTS[font.script].rise * px(plain) : 0
+  ctx.font = cssFont(font)
   const tx = h === 'left' ? x + PAD + indent : h === 'right' ? x + w - PAD - indent : x + w / 2 + 0.5
   let ty = align.v === 'top' ? y + 1 : align.v === 'bottom' ? y + boxH - total : y + (boxH - total) / 2
   if (total > boxH && lines.length > 1) ty = y + 1 // keep the first line readable when the row is too low
   for (const text of lines) {
-    const base = ty + (line - ascent - descent) / 2 + ascent
+    const base = ty + (height - ascent - descent) / 2 + ascent + shift
     if (type === 'n') ctx.fillText(text, tx, base, inner)
     else ctx.fillText(text, tx, base)
     const full = ctx.measureText(text).width, tw = type === 'n' ? Math.min(inner, full) : full
