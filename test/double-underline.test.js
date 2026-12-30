@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { createCanvas } from '@napi-rs/canvas'
-import { fillsCell } from '../src/format.js'
+import { fillsCell, formatValue } from '../src/format.js'
 import { renderSheet } from '../src/render.js'
 import { readWorkbook } from '../src/xlsx.js'
 import { zip } from './zip.js'
@@ -66,8 +66,8 @@ test('accounting: across the cell for text, booleans and errors, below the desce
   assert.deepEqual(spans('doubleAccounting'), [CELL, CELL])
   for (const type of ['b', 'e']) assert.deepEqual(spans('singleAccounting', { type }), [CELL])
   for (const h of ['left', 'center', 'right', 'distributed']) assert.deepEqual(spans('singleAccounting', { align: { h } }), [CELL], h)
-  assert.deepEqual(spans('singleAccounting', { align: { h: 'left', indent: 2 } }), [[22, 98]])
-  assert.deepEqual(spans('singleAccounting', { align: { h: 'right', indent: 2 } }), [[4, 80]])
+  assert.deepEqual(spans('singleAccounting', { align: { h: 'left', indent: 2 } }), [CELL])
+  assert.deepEqual(spans('singleAccounting', { align: { h: 'right', indent: 2 } }), [CELL])
 })
 
 test('accounting: as wide as a number, unless its format fills the cell', () => {
@@ -83,12 +83,20 @@ test('formats that fill the cell', () => {
     [true, true, true, false, false, false, false, true, false])
 })
 
-test('accounting: every wrapped line, the width of a merge, all of a longer text, only the letters of turned text', () => {
-  assert.deepEqual(spans('singleAccounting', { text: 'one\n\ntwo', align: { wrap: true }, height: 90 }), [CELL, CELL])
+// As measured in Excel for Mac 16.94.
+test('accounting: the last wrapped line, the width of a merge, not beyond the cell, only the letters of turned text', () => {
+  assert.deepEqual(spans('singleAccounting', { text: 'one\n\ntwo', align: { wrap: true }, height: 90 }), [CELL])
   assert.deepEqual(spans('singleAccounting', { merges: [{ r: 0, c: 0, r2: 0, c2: 1 }] }), [[4, 148]])
-  const [[from, to]] = spans('singleAccounting', { text: 'H'.repeat(12) })
-  assert.ok(from === 4 && to > 120, `${from}-${to}`)
+  assert.deepEqual(spans('singleAccounting', { text: 'H'.repeat(12) }), [CELL])
+  assert.deepEqual(spans('doubleAccounting', { type: 'n', text: '1'.repeat(30) }), [])
   assert.deepEqual(spans('singleAccounting', { align: { rotation: 90 }, height: 90 }), [])
+})
+
+test('a very long number format does not take long', () => {
+  const start = performance.now()
+  fillsCell(1, '['.repeat(1e6))
+  formatValue(1, '['.repeat(1e6))
+  assert.ok(performance.now() - start < 1000)
 })
 
 test('accounting underlines make a row without a stored height taller', () => {

@@ -68,14 +68,18 @@ function tokenize(section) {
   return out
 }
 
+/** Excel allows 255 characters; the time for a much longer code would grow with its square. */
 function splitSections(code) {
   const out = ['']
-  for (const [t] of code.matchAll(/"[^"]*"?|\\[\s\S]|_[\s\S]|\*[\s\S]|\[[^\]]*\]|[\s\S]/gu)) {
+  for (const [t] of code.slice(0, 1000).matchAll(/"[^"]*"?|\\[\s\S]|_[\s\S]|\*[\s\S]|\[[^\]]*\]|[\s\S]/gu)) {
     if (t === ';') out.push('')
     else out[out.length - 1] += t
   }
   return out
 }
+
+/** Whether a format code has a section of its own for zeros. */
+export const formatsZero = code => splitSections(code).length > 2
 
 const CONDITION = /\[(<=|>=|<>|<|>|=)\s*(-?[\d.]+)\]/
 const holds = (v, [, op, n]) =>
@@ -106,7 +110,7 @@ export const fillsCell = (value, code) => /\*[\s\S]/.test(pick(value, splitSecti
 export function formatValue(value, code, date1904 = false) {
   const sections = splitSections(code || 'General')
   if (typeof value === 'string') {
-    const literal = sections.length === 1 && tokenize(code).every(t => t.k === 'lit') ? code : undefined
+    const literal = sections.length === 1 && tokenize(sections[0]).every(t => t.k === 'lit') ? sections[0] : undefined
     const text = sections[3] ?? sections.find(s => tokenize(s).some(t => t.v === '@' && t.k === 'chr')) ?? literal
     return text === undefined ? value : tokenize(text).map(t => t.k === 'chr' && t.v === '@' ? value : t.v ?? '').join('')
   }
@@ -188,7 +192,7 @@ function formatNumber(v, section, tokens) {
     out[expAt] = tokens[expAt].v[0] + (exponent < 0 ? '-' : tokens[expAt].v[1] === '+' ? '+' : '')
     slots.forEach((i, n) => { out[i] = n ? '' : String(Math.abs(exponent)).padStart(slots.length, '0') })
   }
-  return sign + out.join('')
+  return (/[1-9]/.test(parts.join('')) ? sign : '') + out.join('') // as in Excel, -0.3 is 0 and not -0 without decimals
 }
 
 function fraction(x, [, int, gap = '', num, den]) {

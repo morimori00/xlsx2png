@@ -1,6 +1,9 @@
+import { fillPainter } from './cellfill.js'
 import { drawBar, drawIcon } from './conditional.js'
 import { drawShape } from './drawing.js'
-import { lineHeight } from './fonts.js'
+import { drawButton } from './filter.js'
+import { lineHeight, SCRIPTS } from './fonts.js'
+import { drawSparkline } from './sparkline.js'
 import { cssFont, drawLines, isAccounting, px, underlineRoom, wrap } from './text.js'
 
 const MAX_SIDE = 16384, MAX_AREA = 268435456
@@ -103,14 +106,16 @@ export function renderSheet(sheet, createCanvas, scale) {
     if (box.w > 0 && box.h > 0) boxes.push(box)
   }
 
+  const paintFill = fillPainter(ctx, createCanvas, scale)
   for (const { x, y, w, h, style } of boxes) {
     if (!style.fill) continue
+    if (typeof style.fill !== 'string') { paintFill(style.fill, x, y, w + 1, h + 1); continue }
     ctx.fillStyle = style.fill
     ctx.fillRect(x, y, w + 1, h + 1)
   }
 
   const covered = new Set() // vertical gridlines hidden behind overflowing text: r * 16384 + column right of the line
-  const texts = boxes.filter(b => b.text).map(b => layoutText(measure, b, { X, cols, cellAt, mergeAt, blocked, covered }))
+  const texts = boxes.filter(b => b.text && !b.hidden).map(b => layoutText(measure, b, { X, cols, cellAt, mergeAt, blocked, covered }))
 
   if (showGrid) {
     ctx.fillStyle = '#d4d4d4'
@@ -134,9 +139,17 @@ export function renderSheet(sheet, createCanvas, scale) {
     const size = Math.min(h - 2, w - 2, px(font) * 1.1)
     drawIcon(ctx, icon, x + 2, align.v === 'top' ? y + 2 : align.v === 'bottom' ? y + h - size - 2 : y + (h - size) / 2, size)
   }
+  for (const s of sheet.sparklines ?? []) {
+    const { c, r } = s, m = mergeAt(r, c)
+    if (!m || (m.r === r && m.c === c)) drawSparkline(ctx, s, X[c], Y[r], X[(m?.c2 ?? c) + 1] - X[c], Y[(m?.r2 ?? r) + 1] - Y[r], scale)
+  }
   for (const t of texts) drawText(ctx, t)
   for (const box of boxes) drawDiagonals(ctx, box)
   drawBorders(ctx, cells, { X, Y, rows, cols, mergeAt })
+  for (const button of sheet.filters ?? []) {
+    const { r, c } = button, m = mergeAt(r, c), top = Y[m?.r ?? r]
+    if (rows[r] && cols[c]) drawButton(ctx, button, X[c], top, cols[c], Y[(m?.r2 ?? r) + 1] - top)
+  }
   for (const s of sheet.shapes ?? []) {
     const at = ({ c, dx, r, dy }) => [X[c] + Math.min(dx, cols[c] ?? 0), Y[r] + Math.min(dy, rows[r] ?? 0)]
     const [x, y] = at(s.from)
@@ -188,8 +201,9 @@ function layoutText(ctx, box, { X, cols, cellAt, mergeAt, blocked, covered }) {
     : { center: 'center', centerContinuous: 'center', distributed: 'center', right: 'right' }[align.h] ?? 'left'
   const indent = align.indent * 9 * (h === 'center' ? 0 : 1)
   const inner = Math.max(1, box.w - 2 * PAD - indent)
-  // An accounting underline is as wide as the cell, but under a number only as wide as its text, unless that fills the cell.
-  if (isAccounting(font) && (type !== 'n' || box.filled)) box = { ...box, span: [box.x + PAD + (h === 'left' ? indent : 0), inner] }
+  // An accounting underline is as wide as the cell, whatever the indent and the length of the text, but under a number only as wide
+  // as that, unless its format fills the cell.
+  if (isAccounting(font) && (type !== 'n' || box.filled)) box = { ...box, span: [box.x + PAD, Math.max(1, box.w - 2 * PAD)] }
   let lines, left = box.x, right = box.x + box.w
   // General numbers are rounded to the column instead, as without shrinking.
   if (align.shrink && box.value === undefined) {
@@ -218,21 +232,26 @@ function drawText(ctx, { x, y, w, boxH, h, lines, indent, inner, left, right, ty
   ctx.beginPath()
   ctx.rect(left, y, right - left, boxH)
   ctx.clip()
-  ctx.font = cssFont(font)
+  const plain = { ...font, script: undefined }, height = lineHeight(plain)
+  ctx.font = cssFont(plain)
   ctx.fillStyle = font.color
   ctx.textAlign = h
   const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } = ctx.measureText('0')
+  // Superscript and subscript leave the baseline of the full size; the extra room for superscript is above it.
+  const shift = font.script ? (font.script === 'superscript' ? line - room - height : 0) - SCRIPTS[font.script].rise * px(plain) : 0
+  ctx.font = cssFont(font)
   const tx = h === 'left' ? x + PAD + indent : h === 'right' ? x + w - PAD - indent : x + w / 2 + 0.5
   let ty = align.v === 'top' ? y + 1 : align.v === 'bottom' ? y + boxH - total : y + (boxH - total) / 2
   if (total > boxH && lines.length > 1) ty = y + 1 // keep the first line readable when the row is too low
-  for (const text of lines) {
-    const base = ty + (line - room - ascent - descent) / 2 + ascent
+  for (const [i, text] of lines.entries()) {
+    const base = ty + (height - ascent - descent) / 2 + ascent + shift
     if (type === 'n') ctx.fillText(text, tx, base, inner)
     else ctx.fillText(text, tx, base)
     const full = ctx.measureText(text).width, tw = type === 'n' ? Math.min(inner, full) : full
-    const start = h === 'left' ? tx : h === 'right' ? tx - tw : tx - tw / 2, from = Math.min(start, span?.[0] ?? start)
-    drawLines(ctx, font, start, base, tw, span && text ? [from, Math.max(start + tw, span[0] + span[1]) - from] : undefined)
     ty += line
+    // Only the last line has an accounting underline, and a number that does not fit has none.
+    const bare = isAccounting(font) && (i < lines.length - 1 || type === 'n' && /^#+$/.test(text))
+    drawLines(ctx, bare ? { ...font, underline: false } : font, h === 'left' ? tx : h === 'right' ? tx - tw : tx - tw / 2, base, tw, span)
   }
   ctx.restore()
 }
