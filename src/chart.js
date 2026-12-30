@@ -5,6 +5,7 @@ import { drawErrorBars, errorSpans, readErrorBars } from './errorbars.js'
 import { lineHeight } from './fonts.js'
 import { formatValue, general } from './format.js'
 import { addLevels, drawLevels, flatten, readLevels, splitLevels } from './levels.js'
+import { drawOfPie, readOfPie } from './of-pie.js'
 import { drawSurface, readSurface, scaleSurface } from './surface.js'
 import { cssFont, wrap } from './text.js'
 import { drawTrendLabel, readTrend, trendCurve, trendName } from './trend.js'
@@ -71,8 +72,8 @@ const seriesName = (node, lookup) => {
   return direct ? direct.text : tx ? shown(readData(tx, lookup) ?? { values: [] }).join(' ') : null
 }
 
-function readSeries(node, { type, theme, font, lookup, labels, date1904, vary, style, markers }) {
-  const index = num(node, 'idx', 0), color = seriesColor(index, theme.colors), props = kid(node, 'spPr'), lineLike = ['lineChart', 'scatterChart', 'radarChart', 'stockChart'].includes(type)
+function readSeries(node, { type, theme, font, lookup, labels, date1904, vary, style, markers, count }) {
+  const index = Math.max(0, Math.trunc(num(node, 'idx', 0))), color = seriesColor(index, theme.colors, count), props = kid(node, 'spPr'), lineLike = ['lineChart', 'scatterChart', 'radarChart', 'stockChart'].includes(type)
   const paint = (spPr, base) => lineLike
     ? { fill: base, ...readLine(kid(spPr, 'ln'), theme, base, 3) } : { fill: readFill(spPr, theme, base), ...readLine(kid(spPr, 'ln'), theme, null, 1) }
   const marker = (m, own) => {
@@ -82,13 +83,15 @@ function readSeries(node, { type, theme, font, lookup, labels, date1904, vary, s
   const main = paint(props, color)
   const vals = readData(kid(node, 'val') ?? kid(node, 'yVal'), lookup) ?? { values: [], codes: [] }
   const cats = splitLevels(readData(kid(node, 'cat') ?? kid(node, 'xVal'), lookup), vals.values.length, (v, code) => shown({ values: [v], codes: [code] }, date1904)[0])
+  // The slice "Other" of a pie of pie counts as a point.
+  const varied = i => seriesColor(Math.max(0, i), theme.colors, vals.values.length + (type === 'ofPieChart'))
   const points = new Map(kids(node, 'dPt').map(p => {
-    const i = num(p, 'idx', 0), base = vary ? seriesColor(i, theme.colors) : main.fill
+    const i = num(p, 'idx', 0), base = vary ? varied(i) : main.fill
     return [i, { ...paint(kid(p, 'spPr'), base), marker: kid(p, 'marker') && marker(kid(p, 'marker'), base), explosion: num(p, 'explosion') }]
   }))
   if (type === 'scatterChart' && style === 'marker' && !kid(props, 'ln')) main.line = null
   return {
-    index, order: num(node, 'order', index), name: seriesName(node, lookup), ...main, points, vary, color: i => points.get(i) ?? (vary ? { ...main, fill: seriesColor(i, theme.colors) } : main),
+    index, order: num(node, 'order', index), name: seriesName(node, lookup), ...main, points, vary, color: i => points.get(i) ?? (vary ? { ...main, fill: varied(i) } : main),
     marker: marker(kid(node, 'marker'), lineLike ? main.line ?? color : color), smooth: lineLike && type !== 'radarChart' && on(node, 'smooth', theme), explosion: num(node, 'explosion', 0),
     cats: cats && { ...cats, text: shown(cats, date1904) }, values: vals.values.map(v => typeof v === 'number' ? v : null), codes: vals.codes,
     range: kids(kid(find(node, 'datalabelsRange'), 'dlblRangeCache'), 'pt').reduce((a, p) => { a[number(p.attrs.idx, 0)] = kid(p, 'v')?.text; return a }, {}),
@@ -116,20 +119,21 @@ export const uncached = node => node.kids.flatMap(k => /^(num|str|multiLvlStr)Re
 /** Model of a chart part. `lookup(formula)` gives { values, codes } of a cell range. */
 export function readChart(root, theme, lookup, warn) {
   const chart = kid(root, 'chart'), plot = kid(chart, 'plotArea'), date1904 = isOn(val(root, 'date1904', '0')), font = textFont(root, theme, baseFont(theme, 'mn', 10, '#000000'))
-  const groups = []
+  const groups = [], count = plot?.kids.reduce((n, k) => n + kids(k, 'ser').length, 0)
   for (const node of plot?.kids ?? []) {
     if (!/Chart$/.test(node.name)) continue
     const type = node.name.replace('3D', '')
     if (!TYPES.includes(type)) { warn(`chart type not supported: ${node.name}`); continue }
-    if (type !== 'surfaceChart' && (type !== node.name || type === 'ofPieChart')) warn(`${node.name} is drawn as a flat ${type === 'ofPieChart' ? 'pie' : type.replace('Chart', '')} chart`)
+    if (type !== 'surfaceChart' && type !== node.name) warn(`${node.name} is drawn as a flat ${type.replace('Chart', '')} chart`)
     const pie = /pie|doughnut/i.test(type), series = kids(node, 'ser'), vary = on(node, 'varyColors', theme) && (pie || series.length === 1), labels = readLabels(kid(node, 'dLbls'), theme, font, null)
     const style = val(node, 'scatterStyle') ?? val(node, 'radarStyle')
-    const context = { type, theme, font, lookup, labels, date1904, vary: vary && !['lineChart', 'scatterChart', 'radarChart'].includes(type), style, markers: type === 'lineChart' ? isOn(val(node, 'marker', '0')) : type === 'scatterChart' ? style !== 'line' && style !== 'smooth' : style === 'marker' }
+    const context = { type, count, theme, font, lookup, labels, date1904, vary: vary && !['lineChart', 'scatterChart', 'radarChart'].includes(type), style, markers: type === 'lineChart' ? isOn(val(node, 'marker', '0')) : type === 'scatterChart' ? style !== 'line' && style !== 'smooth' : style === 'marker' }
     const bars = kid(node, 'upDownBars'), high = kid(node, 'hiLowLines')
     groups.push({
       surface: type === 'surfaceChart' ? readSurface(node, chart, theme) : null,
       type, series: series.map(s => readSeries(s, context)).sort((a, b) => a.order - b.order), horizontal: val(node, 'barDir') === 'bar', grouping: val(node, 'grouping', 'standard'), filled: style === 'filled',
       gap: num(node, 'gapWidth', 150) / 100, overlap: num(node, 'overlap', 0) / 100, start: num(node, 'firstSliceAng', 0), hole: type === 'doughnutChart' ? num(node, 'holeSize', 50) / 100 : 0, bubble: num(node, 'bubbleScale', 100) / 100,
+      of: type === 'ofPieChart' && readOfPie(node, theme, val(root, 'lang')),
       axes: kids(node, 'axId').map(a => a.attrs.val), high: high && readLine(kid(kid(high, 'spPr'), 'ln'), theme, '#000000', 1),
       bars: bars && ['upBars', 'downBars'].map((n, i) => { const p = kid(kid(bars, n), 'spPr'); return { fill: readFill(p, theme, i ? '#404040' : '#ffffff'), ...readLine(kid(p, 'ln'), theme, '#000000', 1) } })
     })
@@ -264,15 +268,23 @@ function trace(ctx, points, smooth, move = true) {
 }
 
 /** Text of a data label, or '' for none. */
-function labelText(l, s, i, share) {
+/** Shares of a pie in whole percents, as fractions. Like Excel, they add up to 100: the points closest to the other way of rounding give in, the first of equals first. */
+function wholeShares(values) {
+  const parts = values.map(v => Math.max(0, v ?? 0)), sum = parts.reduce((a, v) => a + v, 0) || 1, exact = parts.map(v => v / sum * 100), whole = exact.map(Math.round)
+  const off = Math.round(100 - whole.reduce((a, v) => a + v, 0)), way = Math.sign(off), order = exact.map((v, i) => [+((v - whole[i]) * way).toFixed(9), i]).filter(([over]) => over > 0).sort((a, b) => b[0] - a[0] || a[1] - b[1])
+  for (const [, i] of order.slice(0, Math.abs(off))) whole[i] += way
+  return whole.map(v => v / 100)
+}
+/** `share` of a pie, and the same in `whole` percents. */
+function labelText(l, s, i, share, whole = share) {
   if (!l) return ''
   const code = l.code ?? s.codes[i] ?? 'General', v = s.values[i]
   if (l.text?.length) {
-    const fields = { '': '', CELLRANGE: s.range?.[i] ?? '', SERIESNAME: s.name ?? '', CATEGORYNAME: s.cats?.text[i] ?? '', XVALUE: s.cats?.text[i] ?? '', VALUE: v === null ? '' : formatValue(v, code), YVALUE: v === null ? '' : formatValue(v, code), PERCENTAGE: formatValue(share ?? 0, '0%') }
+    const fields = { '': '', CELLRANGE: s.range?.[i] ?? '', SERIESNAME: s.name ?? '', CATEGORYNAME: s.cats?.text[i] ?? '', XVALUE: s.cats?.text[i] ?? '', VALUE: v === null ? '' : formatValue(v, code), YVALUE: v === null ? '' : formatValue(v, code), PERCENTAGE: formatValue(whole ?? 0, '0%') }
     return l.text.map(p => p.runs.map(r => fields[r.field] ?? r.text).join('')).join('\n')
   }
   return [l.range && s.range?.[i], l.series && s.name, l.category && (s.cats?.text[i] ?? String(i + 1)), l.value && v !== null && formatValue(v, l.code ?? code), l.size && s.sizes?.[i] !== undefined && general(s.sizes[i]),
-    l.percent && share !== undefined && formatValue(share, l.code && /%/.test(l.code) ? l.code : '0%')].filter(t => typeof t === 'string' && t !== '').join(l.separator ?? ', ')
+    l.percent && share !== undefined && (l.code && l.code !== '0%' && /%/.test(l.code) ? formatValue(share, l.code) : formatValue(whole, '0%'))].filter(t => typeof t === 'string' && t !== '').join(l.separator ?? ', ')
 }
 const drawLabels = (ctx, { size: [w, h] }, labels) => {
   // A label that was moved by hand stores how far, as a fraction of the chart.
@@ -321,7 +333,7 @@ export function drawChart(ctx, m, w, h) {
   const round = m.groups.filter(g => /pie|doughnut/i.test(g.type)), radar = m.groups.filter(g => g.type === 'radarChart'), flat = m.groups.filter(g => !round.includes(g) && !radar.includes(g) && !g.surface)
   const fixed = m.layout && m.layout.w > 0 && m.layout.h > 0 && { l: m.layout.x * w, t: m.layout.y * h, r: (m.layout.x + m.layout.w) * w, b: (m.layout.y + m.layout.h) * h }
   if (flat.length) drawPlot(ctx, m, flat, fixed || area, !!fixed && m.layout.inner)
-  for (const g of round) drawPie(ctx, m, g, fixed || area)
+  for (const g of round) (g.of ? drawOfPie : drawPie)(ctx, m, g, fixed || area)
   if (radar.length) drawRadar(ctx, m, radar, fixed || area)
   if (surface) drawSurface(ctx, m, surface, fixed || area, !!fixed && m.layout.inner)
   ctx.restore()
@@ -738,9 +750,9 @@ function drawPie(ctx, m, g, area) {
   const cx = (area.l + area.r) / 2, cy = (area.t + area.b) / 2, series = g.series.filter(s => s.values.some(v => v > 0)), rings = g.hole ? series : series.slice(0, 1)
   const outside = rings.some(s => s.values.some((_, i) => { const l = labelOf(s, i); return labelText(l, s, i, 0) && (l.position === 'outEnd') }))
   const most = Math.max(0, ...rings.flatMap(s => [s.explosion, ...[...s.points.values()].map(p => p.explosion ?? 0)])) / 100
-  const radius = Math.max(1, (Math.min(area.r - area.l, area.b - area.t) / 2 - (outside ? 24 : 2)) / (1 + most)), labels = []
+  const radius = g.radius ?? Math.max(1, (Math.min(area.r - area.l, area.b - area.t) / 2 - (outside ? 24 : 2)) / (1 + most)), labels = g.labels ?? []
   rings.forEach((s, k) => {
-    const sum = s.values.reduce((a, v) => a + Math.max(0, v ?? 0), 0), thick = radius * (1 - g.hole) / rings.length, inner = g.hole ? radius * g.hole + k * thick : 0, outer = g.hole ? inner + thick : radius
+    const sum = s.values.reduce((a, v) => a + Math.max(0, v ?? 0), 0), whole = g.whole ?? wholeShares(s.values), thick = radius * (1 - g.hole) / rings.length, inner = g.hole ? radius * g.hole + k * thick : 0, outer = g.hole ? inner + thick : radius
     let angle = (g.start - 90) * Math.PI / 180
     s.values.forEach((v, i) => {
       if (!(v > 0)) return
@@ -752,14 +764,14 @@ function drawPie(ctx, m, g, area) {
       if (style.fill) { ctx.fillStyle = style.fill; ctx.fill() }
       stroke(ctx, style)
       angle += turn
-      const l = labelOf(s, i), text = labelText(l, s, i, v / sum)
+      const l = labelOf(s, i), text = labelText(l, s, i, v / (g.total ?? sum), whole[i])
       if (!text) return
       const widest = Math.max(...text.split('\n').map(t => widthOf(ctx, l.font, t))), fits = turn * outer * 0.65 > widest
       const beyond = !g.hole && (l.position === 'outEnd' || ((l.position ?? 'bestFit') === 'bestFit' && !fits)), at = g.hole ? (inner + outer) / 2 : beyond ? outer + 12 : l.position === 'inEnd' ? outer * 0.8 : outer * 0.6
       labels.push([l, text, x + Math.cos(middle) * at, y + Math.sin(middle) * at, beyond && Math.abs(Math.cos(middle)) > 0.3 ? Math.cos(middle) > 0 ? 'left' : 'right' : 'center'])
     })
   })
-  drawLabels(ctx, m, labels)
+  if (!g.labels) drawLabels(ctx, m, labels)
 }
 
 function drawRadar(ctx, m, groups, area) {
@@ -786,3 +798,5 @@ function drawRadar(ctx, m, groups, area) {
   }
   drawLabels(ctx, m, labels)
 }
+
+export { drawLabels, drawPie, labelOf, labelText, wholeShares } // for of-pie.js

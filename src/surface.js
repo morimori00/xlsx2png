@@ -18,8 +18,8 @@ export function readSurface(node, chart, theme) {
     tilt: top ? 90 : clamp(num('rotX', 15), -90, 90), turn: num('rotY', top ? 0 : 20), oblique: !top && isOn(kid(view, 'rAngAx') ? kid(view, 'rAngAx').attrs.val ?? '1' : view ? '0' : '1'),
     perspective: top ? 0 : clamp(num('perspective', 30) / 2, 0, 60), depth: clamp(num('depthPercent', 100), 20, 2000) / 100, height: num('hPercent') && clamp(num('hPercent'), 5, 500) / 100,
     walls: ['floor', 'sideWall', 'backWall'].map(n => { const p = kid(kid(chart, n), 'spPr'); return { fill: readFill(p, theme), ...readLine(kid(p, 'ln'), theme) } }),
-    band(i) {
-      const p = formats.get(i), color = seriesColor(i, theme.colors)
+    band(i, count) {
+      const p = formats.get(i), color = seriesColor(i, theme.colors, count)
       return { fill: wireframe ? null : readFill(p, theme, color), ...readLine(kid(p, 'ln'), theme, wireframe ? color : null, 1), flat: kid(p, 'sp3d')?.attrs.prstMaterial === 'flat' }
     }
   }
@@ -40,7 +40,7 @@ export function scaleSurface(m, g, area) {
   g.text = v => formatValue(v / axis.units, code, m.date1904)
   g.scale = { ...scale, levels: levels.map(scale.at) }
   g.names = categoryScale(names, g.series, m.date1904)
-  g.bands = levels.slice(1).map((v, i) => ({ ...g.surface.band(i), text: `${g.text(levels[i])}-${g.text(v)}` }))
+  g.bands = levels.slice(1).map((v, i) => ({ ...g.surface.band(i, levels.length), text: `${g.text(levels[i])}-${g.text(v)}` }))
 }
 
 /** The turned box of the chart. `at` gives [right, down] of a point 0..1 in width, height and depth. */

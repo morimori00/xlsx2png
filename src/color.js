@@ -66,8 +66,8 @@ export function shapeColor(node, colors) {
   return `#${hex}${alpha}`.toLowerCase()
 }
 
-/** Colour of a chart series without one of its own: the six accents, then darker and lighter rounds of them. */
-export const seriesColor = (i, colors) => {
-  const hex = colors[4 + i % 6], round = Math.floor(i / 6) % 3
-  return '#' + (/^[\da-f]{6}$/i.test(hex) ? round ? relight(hex, l => round === 1 ? l * 0.6 : l * 0.8 + 0.2) : hex : '808080').toLowerCase()
+/** Colour of a chart series, point or band without one of its own: the six accents, in rounds from dark to light when there are six or more. */
+export function seriesColor(i, colors, count) {
+  const change = (Math.floor(i / 6) + 1) / (Math.floor(Math.max(count, i + 1) / 6) + 2) * 1.4 - 0.7, mix = Math.abs(change) < 1e-9 ? [] : [{ name: change < 0 ? 'shade' : 'tint', attrs: { val: (1 - Math.abs(change)) * 100000 } }]
+  return shapeColor({ kids: [{ name: 'schemeClr', attrs: { val: `accent${i % 6 + 1}` }, kids: mix }] }, colors) ?? '#808080'
 }
