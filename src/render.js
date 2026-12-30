@@ -1,3 +1,4 @@
+import { angledHeight, angleOf, drawAngled, fillLeaning, layoutAngled, leaningBoxes, leanOf } from './angle.js'
 import { drawBar, drawIcon } from './conditional.js'
 import { drawShape } from './drawing.js'
 import { lineHeight } from './fonts.js'
@@ -12,7 +13,7 @@ const DASH = { hair: [1, 1], dotted: [2, 2], dashDotDot: [6, 2, 2, 2, 2, 2], das
 const thickness = s => s === 'double' || s === 'thick' ? 3 : /^(medium|slant)/.test(s) ? 2 : 1
 const dashes = s => DASH[s] ?? DASH[s.replace(/^(medium|slant)D/, 'd')]
 
-/** 'up' or 'down' for text turned by 90 degrees, 'stacked' for upright letters below each other. Other angles are drawn level. */
+/** 'up' or 'down' for text turned by 90 degrees, 'stacked' for upright letters below each other; not for the other angles, see angle.js. */
 const direction = align => ({ 90: 'up', 180: 'down', 255: 'stacked' })[align.rotation]
 /** The letters of stacked text, with their combining marks; no more than `height` px can show. */
 const letters = (text, height) => text.slice(0, Math.ceil(height)).match(/[^\n]\p{M}*/gu) ?? []
@@ -42,7 +43,6 @@ export function renderSheet(sheet, createCanvas, scale) {
 
   const X = [0]
   for (const w of cols) X.push(X.at(-1) + w)
-  extendColumns(measure, sheet, cols, X, MAX_SIDE / scale - 3)
   const byPosition = new Map(cells.map(cell => [cell.r * 16384 + cell.c, cell]))
   const cellAt = (r, c) => byPosition.get(r * 16384 + c)
   const blocked = new Set(sheet.blockers?.map(b => b.r * 16384 + b.c))
@@ -69,7 +69,11 @@ export function renderSheet(sheet, createCanvas, scale) {
   // Rows without a stored height grow to fit their text; as in Excel, merged cells do not count.
   for (const { r, c, type, text, style: { font, align } } of cells) {
     if (!sheet.autoRows[r] || !text || !cols[c] || mergeAt(r, c)) continue
-    const turned = direction(align)
+    const turned = direction(align), angle = angleOf(align)
+    if (angle) {
+      rows[r] = Math.min(546, Math.max(rows[r], angledHeight(measure, { type, text, style: { font, align } }, angle)))
+      continue
+    }
     let lines = 1
     if (turned === 'stacked') lines = letters(text, 546).length
     else if (turned) {
@@ -83,15 +87,8 @@ export function renderSheet(sheet, createCanvas, scale) {
     }
     rows[r] = Math.min(546, Math.max(rows[r], lines * lineHeight(font)))
   }
-  const [width, height] = checkSize()
   const Y = [0]
   for (const h of rows) Y.push(Y.at(-1) + h)
-
-  const canvas = createCanvas(width, height), ctx = canvas.getContext('2d')
-  ctx.fillStyle = '#ffffff'
-  ctx.fillRect(0, 0, width, height)
-  ctx.scale(scale, scale)
-  ctx.translate(1, 1) // room for borders on the outer edge
 
   // Boxes to draw: every visible cell, with merges folded into their top-left cell.
   const boxes = []
@@ -103,18 +100,44 @@ export function renderSheet(sheet, createCanvas, scale) {
     if (box.w > 0 && box.h > 0) boxes.push(box)
   }
 
-  for (const { x, y, w, h, style } of boxes) {
-    if (!style.fill) continue
+  let reach = 0 // right end of the text at an angle and of the cells that lean with it
+  for (const box of boxes) {
+    const { r, m, style: { align, border } } = box, angle = angleOf(align)
+    if (!angle) continue
+    if (m) box.style = { ...box.style, border: { ...border, right: cellAt(r, m.c2)?.style.border.right ?? border.right } }
+    if (box.text) box.angled = layoutAngled(measure, box, angle)
+    reach = Math.max(reach, box.x + box.w + leanOf(box), box.angled?.right ?? 0)
+  }
+  extendColumns(measure, sheet, cols, X, MAX_SIDE / scale - 3, reach)
+  const [width, height] = checkSize()
+
+  const canvas = createCanvas(width, height), ctx = canvas.getContext('2d')
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(0, 0, width, height)
+  ctx.scale(scale, scale)
+  ctx.translate(1, 1) // room for borders on the outer edge
+
+  const leaning = leaningBoxes(boxes), slanted = new Set() // sides that lean: r * 16384 + column right of the line
+  for (const { r, c, c2, m, lean } of leaning) {
+    for (let i = r; i <= (m?.r2 ?? r); i++) {
+      if (lean.left) slanted.add(i * 16384 + c)
+      if (lean.right) slanted.add(i * 16384 + c2 + 1)
+    }
+  }
+
+  for (const { x, y, w, h, style, lean } of boxes) {
+    if (!style.fill || lean) continue
     ctx.fillStyle = style.fill
     ctx.fillRect(x, y, w + 1, h + 1)
   }
 
-  const covered = new Set() // vertical gridlines hidden behind overflowing text: r * 16384 + column right of the line
-  const texts = boxes.filter(b => b.text).map(b => layoutText(measure, b, { X, cols, cellAt, mergeAt, blocked, covered }))
+  const covered = new Set(slanted) // vertical gridlines hidden behind overflowing text: r * 16384 + column right of the line
+  const texts = boxes.filter(b => b.text).map(b => b.angled ?? layoutText(measure, b, { X, cols, cellAt, mergeAt, blocked, covered }))
 
   if (showGrid) {
+    const inclined = new Set(leaning.map(b => b.r * 16384 + b.c)) // their fill is drawn over the gridlines
     ctx.fillStyle = '#d4d4d4'
-    const filled = (r, c) => { const m = mergeAt(r, c); return !!cellAt(m?.r ?? r, m?.c ?? c)?.style.fill }
+    const filled = (r, c) => { const m = mergeAt(r, c), cell = cellAt(m?.r ?? r, m?.c ?? c); return !!cell?.style.fill && !inclined.has(cell.r * 16384 + cell.c) }
     for (let r = 0; r < rows.length; r++) {
       if (!rows[r]) continue
       for (let c = 0; c < cols.length; c++) {
@@ -128,15 +151,17 @@ export function renderSheet(sheet, createCanvas, scale) {
     }
   }
 
+  for (const box of leaning) fillLeaning(ctx, box)
   for (const { bar, x, y, w, h } of boxes) if (bar) drawBar(ctx, bar, x, y, w, h)
   for (const { icon, x, y, w, h, style: { font, align } } of boxes) {
     if (!icon) continue
     const size = Math.min(h - 2, w - 2, px(font) * 1.1)
     drawIcon(ctx, icon, x + 2, align.v === 'top' ? y + 2 : align.v === 'bottom' ? y + h - size - 2 : y + (h - size) / 2, size)
   }
-  for (const t of texts) drawText(ctx, t)
+  for (const t of texts) t.angle ? drawAngled(ctx, t) : drawText(ctx, t)
   for (const box of boxes) drawDiagonals(ctx, box)
-  drawBorders(ctx, cells, { X, Y, rows, cols, mergeAt })
+  drawBorders(ctx, cells, { X, Y, rows, cols, mergeAt, slanted, leans: new Set(leaning.filter(b => b.lean.own).map(b => b.r * 16384 + b.c)) })
+  for (const box of leaning) drawSlanted(ctx, box)
   for (const s of sheet.shapes ?? []) {
     const at = ({ c, dx, r, dy }) => [X[c] + Math.min(dx, cols[c] ?? 0), Y[r] + Math.min(dy, rows[r] ?? 0)]
     const [x, y] = at(s.from)
@@ -148,20 +173,23 @@ export function renderSheet(sheet, createCanvas, scale) {
 }
 
 /** Adds empty columns for text that runs past the used range, up to `limit` px in total. */
-function extendColumns(ctx, { cells, merges, rows, defaultCol }, cols, X, limit) {
+function extendColumns(ctx, { cells, merges, rows, defaultCol }, cols, X, limit, reach) {
   const last = new Map() // row -> its rightmost text cell
   for (const cell of cells) if (cell.text && !(last.get(cell.r)?.c > cell.c)) last.set(cell.r, cell)
   const end = cols.length + MAX_EXTRA_COLS
-  for (const { r, c, type, text, style: { font, align } } of last.values()) {
-    if (type !== 's' || align.wrap || align.shrink || direction(align) || !rows[r] || !cols[c] || !['general', 'left', 'center'].includes(align.h)) continue
-    if (merges.some(m => r >= m.r && r <= m.r2 && m.c2 >= c)) continue
-    ctx.font = cssFont(font)
-    const over = ctx.measureText(text.replaceAll('\n', '')).width + 2 * PAD + align.indent * 9 - cols[c]
-    const need = X[c + 1] + (align.h === 'center' ? over / 2 : over)
+  const extend = need => {
     while (defaultCol && X.at(-1) < need && cols.length < end && X.at(-1) + defaultCol <= limit) {
       cols.push(defaultCol)
       X.push(X.at(-1) + defaultCol)
     }
+  }
+  extend(reach)
+  for (const { r, c, type, text, style: { font, align } } of last.values()) {
+    if (type !== 's' || align.wrap || align.shrink || direction(align) || angleOf(align) || !rows[r] || !cols[c] || !['general', 'left', 'center'].includes(align.h)) continue
+    if (merges.some(m => r >= m.r && r <= m.r2 && m.c2 >= c)) continue
+    ctx.font = cssFont(font)
+    const over = ctx.measureText(text.replaceAll('\n', '')).width + 2 * PAD + align.indent * 9 - cols[c]
+    extend(X[c + 1] + (align.h === 'center' ? over / 2 : over))
   }
 }
 
@@ -258,11 +286,33 @@ function drawDiagonals(ctx, { x, y, w, h, style: { border: { up, down } } }) {
   ctx.restore()
 }
 
-function drawBorders(ctx, cells, { X, Y, rows, cols, mergeAt }) {
+/** The leaning borders of a box, and the upper one between them. */
+function drawSlanted(ctx, { x, y, w, h, lean: { own, left, right, before, after }, style: { border } }) {
+  const heavier = (a, b) => (WEIGHT[a?.style] ?? 0) >= (WEIGHT[b?.style] ?? 0) ? a : b
+  ctx.save()
+  ctx.beginPath()
+  ctx.rect(-1, y, 1e6, h + 1)
+  ctx.clip()
+  const sides = [[heavier(border.left, before?.style.border.right), x, left], [!after && border.right, x + w, right]]
+  for (const [side, from, lean] of sides) {
+    if (!side || !lean) continue
+    const double = side.style === 'double', t = double ? 1 : thickness(side.style), at = from + (t === 2 ? 0 : 0.5), apart = double ? Math.hypot(lean, h) / h : 0
+    ctx.strokeStyle = side.color
+    ctx.lineWidth = t
+    ctx.setLineDash(dashes(side.style) ?? [])
+    ctx.beginPath()
+    for (const d of double ? [-apart, apart] : [0]) { ctx.moveTo(at + d, y + h); ctx.lineTo(at + d + lean, y) }
+    ctx.stroke()
+  }
+  ctx.restore()
+  if (own && border.top) drawBorders(ctx, [{ r: 0, c: 0, style: { border: { top: border.top } } }], { X: [x + left], Y: [y], rows: [h], cols: [w + right - left], mergeAt: () => null })
+}
+
+function drawBorders(ctx, cells, { X, Y, rows, cols, mergeAt, slanted, leans }) {
   // Neighbours share an edge: the heavier style wins, as in Excel.
   const edges = new Map()
   const add = (vertical, r, c, side) => {
-    if (!side) return
+    if (!side || vertical && slanted?.has(r * 16384 + c)) return
     const key = `${vertical ? 'v' : 'h'}${r},${c}`, old = edges.get(key)
     if (!old || (WEIGHT[side.style] ?? 0) > (WEIGHT[old.style] ?? 0)) edges.set(key, { ...side, vertical, r, c })
   }
@@ -271,7 +321,7 @@ function drawBorders(ctx, cells, { X, Y, rows, cols, mergeAt }) {
     const m = mergeAt(r, c)
     if (!m || c === m.c) add(true, r, c, border.left)
     if (!m || c === m.c2) add(true, r, c + 1, border.right)
-    if (!m || r === m.r) add(false, r, c, border.top)
+    if ((!m || r === m.r) && !leans?.has((m?.r ?? r) * 16384 + (m?.c ?? c))) add(false, r, c, border.top)
     if (!m || r === m.r2) add(false, r + 1, c, border.bottom)
   }
   const sorted = [...edges.values()].sort((a, b) => (WEIGHT[a.style] ?? 0) - (WEIGHT[b.style] ?? 0))
