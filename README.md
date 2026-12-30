@@ -81,7 +81,7 @@ Number and date formats, fonts, fills, borders (diagonal ones too), alignment, i
 
 ### Japanese documents
 
-Japanese fonts, era dates (令和), weekdays, ▲ for negative numbers, and line breaking that keeps punctuation in place. [japanese.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/japanese.xlsx)
+Japanese fonts, era dates (令和), weekdays, kanji and full-width numerals (百二十三, 壱百, １２３), ▲ for negative numbers, and line breaking that keeps punctuation in place. [japanese.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/japanese.xlsx)
 
 ![Japanese quotation](https://raw.githubusercontent.com/morimori00/xlsx2png/main/docs/samples/japanese.png)
 

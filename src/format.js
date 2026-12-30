@@ -118,7 +118,7 @@ export function formatValue(value, code, date1904 = false) {
     const [section, v] = pick(value, sections)
     const tokens = tokenize(section)
     if (tokens.some(t => t.k === 'tag' || t.k === 'ampm' || (t.k === 'chr' && /[ymdhsge]/i.test(t.v))) || /aaa/i.test(section)) {
-      return formatDate(v, tokens, date1904, /\[\$[^\]]*-(?:[\da-f]*0)?411\]/i.test(section))
+      return formatDate(v, tokens, date1904, /\[\$[^\]]*-(?:[\da-f]*0)?411\]/i.test(section), numerals(section))
     }
     return formatNumber(v, section, tokens)
   } catch {
@@ -126,14 +126,57 @@ export function formatValue(value, code, date1904 = false) {
   }
 }
 
+// The number signs of [DBNum1] to [DBNum3], as Excel for Mac shows them: digits, units within 10000, and units of 10000 each.
+// `one` puts a 1 before every unit, `gap` a zero where digits in between are left out.
+const JA = [['〇一二三四五六七八九', '十百千', '万億'], ['〇壱弐参四伍六七八九', '拾百阡', '萬億', { one: true }], ['０１２３４５６７８９', '十百千', '万億']]
+const OTHERS = {
+  804: [['○一二三四五六七八九', '十百千', '万亿', { one: true, gap: true }], ['零壹贰叁肆伍陆柒捌玖', '拾佰仟', '万亿', { one: true, gap: true }], ['０１２３４５６７８９', '十百千', '万亿', { one: true, gap: true }]],
+  404: [['○一二三四五六七八九', '十百千', '萬億', { one: true, gap: true }], ['零壹貳參肆伍陸柒捌玖', '拾佰仟', '萬億', { one: true, gap: true }], ['０１２３４５６７８９', '十百千', '萬億', { one: true, gap: true }]],
+  412: [['０一二三四五六七八九', '十百千', '万億', { one: true }], ['零壹貳參四伍六七八九', '拾百阡', '萬億', { one: true }], JA[2]]
+}
+
+/** How the numbers of a section are written, or null: { digits: one sign per digit, words: with units, plain: General, short: numbers in dates }. */
+function numerals(section) {
+  const kind = /\[DBNum([123])\]/i.exec(section)?.[1]
+  if (!kind) return null
+  const [signs, small, large, { one, gap } = {}] = (OTHERS[/\[\$[^\]]*-(?:[\da-f]*0)?([48]04|412)\]/i.exec(section)?.[1]] ?? JA)[kind - 1]
+  const digits = text => text.replace(/\d/g, d => signs[d])
+  /** Up to 999999999999. */
+  const words = text => {
+    const [int, rest] = text.split(/(?=\.)/)
+    let out = ''
+    for (let i = 0; i < int.length; i++) {
+      const place = int.length - 1 - i, d = int[i]
+      if (d !== '0') {
+        if (gap && int[i - 1] === '0' && place % 4 < 3) out += signs[0]
+        out += (d === '1' && place % 4 && !one ? '' : signs[d]) + (place % 4 ? small[place % 4 - 1] : '')
+      }
+      if (place && place % 4 === 0 && +int.slice(Math.max(0, i - 3), i + 1)) out += large[place / 4 - 1]
+    }
+    return (out || signs[0]) + digits(rest ?? '')
+  }
+  /** The General format; Excel has no signs for more than twelve digits. */
+  const plain = x => x >= 1e12 ? hide(general(x)) : words(trimZeros(x < 1 ? x.toFixed(14) : x.toPrecision(15)))
+  return { digits, words, plain, short: kind === '3' ? digits : text => words(text).replace(/^一(?=十)/, '') }
+}
+
+const HIDE = 0xe000 // digits in quotes are kept out of the way as other characters
+const hide = text => text.replace(/\d/g, d => String.fromCharCode(HIDE + +d)), show = text => text.replace(/[\ue000-\ue009]/g, c => c.charCodeAt(0) - HIDE)
+
 const isDigit = t => t.k === 'chr' && /[0#?]/.test(t.v)
 const isChar = (t, c) => t.k === 'chr' && t.v === c
 
 function formatNumber(v, section, tokens) {
+  const signs = numerals(section)
+  if (!signs) return plainNumber(v, section, tokens)
+  return show(signs.digits(plainNumber(v, section, tokens.map(t => t.k === 'lit' ? { ...t, v: hide(t.v) } : t), signs.plain)))
+}
+
+function plainNumber(v, section, tokens, standard = general) {
   const sign = v < 0 ? '-' : ''
   let x = Math.abs(v)
   if (tokens.some(t => t.k === 'gen' || isChar(t, '@'))) {
-    return sign + tokens.map(t => t.k === 'gen' || isChar(t, '@') ? general(x) : t.v).join('')
+    return sign + tokens.map(t => t.k === 'gen' ? standard(x) : isChar(t, '@') ? (standard === general ? general(x) : hide(general(x))) : t.v).join('')
   }
   if (!tokens.some(isDigit)) return sign && tokens.length ? sign + tokens.map(t => t.v).join('') : tokens.map(t => t.v).join('')
 
@@ -218,8 +261,8 @@ const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 const ERAS = [[20190501, '令和', 'R'], [19890108, '平成', 'H'], [19261225, '昭和', 'S'], [19120730, '大正', 'T'], [18680101, '明治', 'M']]
 
-function formatDate(serial, tokens, date1904, japanese) {
-  if (serial < 0 && tokens.some(t => t.k === 'tag')) return '-' + formatDate(-serial, tokens, false, japanese)
+function formatDate(serial, tokens, date1904, japanese, signs) {
+  if (serial < 0 && tokens.some(t => t.k === 'tag')) return '-' + formatDate(-serial, tokens, false, japanese, signs)
   if (date1904) serial += 1462
   if (serial < 0 || serial >= 2958466) return '########'
 
@@ -258,7 +301,7 @@ function formatDate(serial, tokens, date1904, japanese) {
   const twelve = parts.some(p => p.k === 'ampm')
   const pad = (n, len) => String(n).padStart(Math.min(len, 2), '0')
 
-  return parts.map(({ k, v }) => {
+  const field = ({ k, v }) => {
     if (k === 'ampm') return v.length === 3 ? v[hour < 12 ? 0 : 2] : hour < 12 ? 'AM' : 'PM'
     if (k === 'sub') return '.' + String(ticks % unit).padStart(Math.min(places, 6), '0').slice(0, v.length)
     if (k === 'min') return pad(minute, v.length)
@@ -275,5 +318,12 @@ function formatDate(serial, tokens, date1904, japanese) {
       case 'e': return useEra ? eraYear.padStart(Math.min(n, 2), '0') : String(y)
       case 'a': return n < 3 ? v : '日月火水木金土'[weekday] + (n > 3 ? '曜日' : '')
     }
+  }
+  // Months, days, hours and years of an era are written with units, unless they have a leading zero.
+  return parts.map(part => {
+    const text = field(part)
+    if (!signs || !['date', 'min', 'tag', 'sub'].includes(part.k)) return text
+    if (!/^([1-9]\d*|0)$/.test(text) || text.length > 12) return signs.digits(text)
+    return part.k === 'tag' ? signs.words(text) : text.length < 3 ? signs.short(text) : signs.digits(text)
   }).join('')
 }

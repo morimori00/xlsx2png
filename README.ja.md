@@ -65,7 +65,7 @@ Excel のすべての基本図形（四角形、ブロック矢印、フロー�
 
 ### 日本語の帳票
 
-日本語フォント、和暦、曜日、マイナスの▲、句読点の禁則処理。[japanese.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/japanese.xlsx)
+日本語フォント、和暦、曜日、漢数字・大字・全角数字（百二十三、壱百、１２３）、マイナスの▲、句読点の禁則処理。[japanese.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/japanese.xlsx)
 
 ![見積書](https://raw.githubusercontent.com/morimori00/xlsx2png/main/docs/samples/japanese.png)
 
