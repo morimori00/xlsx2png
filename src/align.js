@@ -2,8 +2,8 @@ import { CJK } from './text.js'
 
 const STRETCH = ['justify', 'distributed']
 export const stretches = value => STRETCH.includes(value)
-/** Justified and distributed text is wrapped even without `wrapText`, in both directions. */
-export const wraps = align => align.wrap || !align.shrink && (stretches(align.h) || stretches(align.v))
+/** Justified and distributed text is wrapped even without `wrapText`, in both directions, and filled text never. */
+export const wraps = align => align.h !== 'fill' && (align.wrap || stretches(align.h) || stretches(align.v))
 
 // East Asian characters move apart one by one, also half-width ones and their voicing marks; other text only at its spaces.
 const EAST = `[${CJK}\\u3040-\\u30ff]\\p{M}*`, PIECES = new RegExp(`${EAST}|[^\\s${CJK}\\u3040-\\u30ff]+|\\s+`, 'gu'), HAS_EAST = new RegExp(EAST, 'u')
@@ -27,6 +27,6 @@ export const stretchLines = (ctx, paragraphs, width, how, lastLine) => paragraph
 
 /** As many whole copies of a text as fit, at least one. */
 export function repeat(ctx, text, width) {
-  const n = Math.floor(Math.min(width / ctx.measureText(text).width, 32767 / text.length))
+  const n = Math.floor(Math.min(width / Math.max(1, ctx.measureText(text).width), 32767 / text.length)) // at least 1 px each: some have no width
   return n > 1 ? text.repeat(n) : text
 }

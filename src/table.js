@@ -1,3 +1,4 @@
+import { layerFill } from './cellfill.js'
 import { isOn, kid, kids, number } from './xml.js'
 
 // Excel's 60 built-in table styles, which files name but do not contain. They are 12 designs in 7 colour variants.
@@ -90,7 +91,7 @@ export function paintTable({ style, header, totals, ...show }, rows, left, right
         if (!el) return
         const { border, inner } = el, side = (name, line) => { if (line) out.border[name] = line }
         Object.assign(out.font, el.font)
-        out.fill = el.fill ?? out.fill
+        out.fill = layerFill(el.fill, out.fill)
         side('top', i === r ? border.top : inner.horizontal)
         side('bottom', i === r2 ? border.bottom : inner.horizontal)
         side('left', j === c ? border.left : inner.vertical)

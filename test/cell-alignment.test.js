@@ -71,7 +71,8 @@ test('fill: as many whole copies as fit, also of numbers', () => {
   assert.ok(count('12', { type: 'n' }) > 5)
   assert.ok(count('abc', { cols: [200, 200], across: 1 }) > 1.8 * count('abc'))
   assert.equal(count('a text that is too long for its cell', { cols: [60, 60] }), 1)
-  assert.equal(count('\u200b', {}) <= 32767, true)
+  assert.ok(count('\u200b', {}) <= 200)
+  assert.equal(draw('one two three four five', { h: 'fill', wrap: true }, { cols: [60] }).texts.length, 1, 'as in Excel, it does not wrap')
 })
 
 test('centre across selection: the empty cells with the same alignment, up to a merge', () => {
@@ -149,4 +150,9 @@ test('a row formatted from end to end does not make the picture endless', async 
 test('reads justifyLastLine, but not together with an indent', async () => {
   const { cells } = await book(`<row r="1">${text('A1', 1)}${text('B1', 2)}</row>`, ['horizontal="distributed" justifyLastLine="1"', 'horizontal="distributed" justifyLastLine="1" indent="1"'])
   assert.deepEqual(cells.map(c => c.style.align.lastLine), [true, undefined])
+})
+
+test('text that is spread over the height wraps instead of shrinking', async () => {
+  const { cells } = await book(`<row r="1">${text('A1', 1)}${text('B1', 2)}</row>`, ['shrinkToFit="1"', 'vertical="distributed" shrinkToFit="1"'])
+  assert.deepEqual(cells.map(c => c.style.align.shrink), [true, undefined])
 })

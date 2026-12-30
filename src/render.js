@@ -1,8 +1,12 @@
 import { repeat, stretches, stretchLines, wraps } from './align.js'
+import { fillPainter } from './cellfill.js'
 import { drawBar, drawIcon } from './conditional.js'
 import { drawShape } from './drawing.js'
-import { lineHeight } from './fonts.js'
-import { cssFont, drawLines, px, wrap } from './text.js'
+import { drawButton } from './filter.js'
+import { lineHeight, SCRIPTS } from './fonts.js'
+import { drawSparkline } from './sparkline.js'
+import { drawStacked, layoutStacked, stackedHeight } from './stacked.js'
+import { cssFont, drawLines, isAccounting, px, underlineRoom, wrap } from './text.js'
 
 const MAX_SIDE = 16384, MAX_AREA = 268435456
 // ponytail: text running past the last column gets at most this many extra columns; raise it if long titles are cut
@@ -15,8 +19,6 @@ const dashes = s => DASH[s] ?? DASH[s.replace(/^(medium|slant)D/, 'd')]
 
 /** 'up' or 'down' for text turned by 90 degrees, 'stacked' for upright letters below each other. Other angles are drawn level. */
 const direction = align => ({ 90: 'up', 180: 'down', 255: 'stacked' })[align.rotation]
-/** The letters of stacked text, with their combining marks; no more than `height` px can show. */
-const letters = (text, height) => text.slice(0, Math.ceil(height)).match(/[^\n]\p{M}*/gu) ?? []
 
 /** Text for a number in `width` px: as is, General rounded to fit, or "###". */
 function fitNumber(ctx, { text, value }, width) {
@@ -79,17 +81,19 @@ export function renderSheet(sheet, createCanvas, scale) {
     if (!sheet.autoRows[r] || !text || !cols[c] || mergeAt(r, c)) continue
     const turned = direction(align)
     let lines = 1
-    if (turned === 'stacked') lines = letters(text, 546).length
-    else if (turned) {
+    if (turned === 'stacked') {
+      rows[r] = Math.min(546, Math.max(rows[r], stackedHeight(cell, 546)))
+      continue
+    } else if (turned) {
       measure.font = cssFont(font)
       const longest = turnedLines(measure, type, text, align, Infinity).reduce((max, line) => Math.max(max, measure.measureText(line).width), 0)
       rows[r] = Math.min(546, Math.max(rows[r], Math.ceil(longest) + 2 * PAD + (align.v === 'distributed' ? align.indent * 18 : 0)))
       continue
-    } else if (align.wrap || type !== 'n' && wraps(align)) {
+    } else if (wraps(align) && (align.wrap || type !== 'n')) {
       measure.font = cssFont(font)
       lines = wrap(measure, text, X[lastColumn(cell) + 1] - X[c] - 2 * PAD - align.indent * (align.h === 'distributed' ? 18 : 9)).length
     }
-    rows[r] = Math.min(546, Math.max(rows[r], lines * lineHeight(font)))
+    rows[r] = Math.min(546, Math.max(rows[r], lines * (lineHeight(font) + underlineRoom(font))))
   }
   const [width, height] = checkSize()
   const Y = [0]
@@ -111,14 +115,16 @@ export function renderSheet(sheet, createCanvas, scale) {
     if (box.w > 0 && box.h > 0) boxes.push(box)
   }
 
+  const paintFill = fillPainter(ctx, createCanvas, scale)
   for (const { x, y, w, h, style } of boxes) {
     if (!style.fill) continue
+    if (typeof style.fill !== 'string') { paintFill(style.fill, x, y, w + 1, h + 1); continue }
     ctx.fillStyle = style.fill
     ctx.fillRect(x, y, w + 1, h + 1)
   }
 
   const covered = new Set() // vertical gridlines hidden behind overflowing text: r * 16384 + column right of the line
-  const texts = boxes.filter(b => b.text).map(b => {
+  const texts = boxes.filter(b => b.text && !b.hidden).map(b => {
     if (b.m) return b
     const c2 = lastColumn(b)
     for (let c = b.c; c < c2;) covered.add(b.r * 16384 + ++c)
@@ -147,9 +153,17 @@ export function renderSheet(sheet, createCanvas, scale) {
     const size = Math.min(h - 2, w - 2, px(font) * 1.1)
     drawIcon(ctx, icon, x + 2, align.v === 'top' ? y + 2 : align.v === 'bottom' ? y + h - size - 2 : y + (h - size) / 2, size)
   }
-  for (const t of texts) drawText(ctx, t)
+  for (const s of sheet.sparklines ?? []) {
+    const { c, r } = s, m = mergeAt(r, c)
+    if (!m || (m.r === r && m.c === c)) drawSparkline(ctx, s, X[c], Y[r], X[(m?.c2 ?? c) + 1] - X[c], Y[(m?.r2 ?? r) + 1] - Y[r], scale)
+  }
+  for (const t of texts) (t.columns ? drawStacked : drawText)(ctx, t)
   for (const box of boxes) drawDiagonals(ctx, box)
   drawBorders(ctx, cells, { X, Y, rows, cols, mergeAt })
+  for (const button of sheet.filters ?? []) {
+    const { r, c } = button, m = mergeAt(r, c), top = Y[m?.r ?? r]
+    if (rows[r] && cols[c]) drawButton(ctx, button, X[c], top, cols[c], Y[(m?.r2 ?? r) + 1] - top)
+  }
   for (const s of sheet.shapes ?? []) {
     const at = ({ c, dx, r, dy }) => [X[c] + Math.min(dx, cols[c] ?? 0), Y[r] + Math.min(dy, rows[r] ?? 0)]
     const [x, y] = at(s.from)
@@ -180,22 +194,21 @@ function extendColumns(ctx, { cells, merges, rows, defaultCol }, cols, X, limit)
 
 const turnedLines = (ctx, type, text, align, width) => wraps(align) && type === 's' ? wrap(ctx, text, width) : [text.replaceAll('\n', '')]
 
-/** Lays out turned text as level text in a box on its side, which drawText turns; stacked text as one letter per line. */
+/** Lays out turned text as level text in a box on its side, which drawText turns; stacked text as columns of letters. */
 function layoutTurned(ctx, box, turned) {
   const { type, text, w, h: height, style: { font, align } } = box, stacked = turned === 'stacked', up = turned === 'up'
   const side = { left: 'left', right: 'right', general: stacked ? 'center' : up ? 'right' : 'left' }[align.h] ?? 'center'
-  if (stacked) {
-    const pad = align.v === 'distributed' ? Math.min(align.indent * 9, height / 2) : 0
-    return { ...box, y: box.y + pad, type: 's', lines: letters(text, height), h: side, boxH: height - 2 * pad, evenEnds: align.lastLine, style: { font, align: { ...align, v: align.v === 'justify' ? 'top' : align.v } }, indent: 0, left: box.x, right: box.x + w }
-  }
+  if (stacked) return layoutStacked(ctx, box, side)
   ctx.font = cssFont(font)
   const h = { top: up ? 'right' : 'left', bottom: up ? 'left' : 'right', justify: 'left' }[align.v] ?? 'center'
   const v = stretches(align.h) ? align.h : { left: up ? 'top' : 'bottom', right: up ? 'bottom' : 'top' }[side] ?? 'center'
   const indent = align.v === 'distributed' ? align.indent * 9 : 0, length = Math.max(1, height - 2 * PAD - 2 * indent)
   const paragraphs = (wraps(align) && type === 's' ? text.split('\n') : [text]).map(p => turnedLines(ctx, type, p, align, length)), lines = paragraphs.flat()
   const parts = stretches(align.v) ? stretchLines(ctx, paragraphs, length, align.v, align.lastLine) : undefined
+  // Otherwise the indent moves it away from the left or right side of the cell.
+  const away = v === 'top' || v === 'bottom' ? Math.max(0, Math.min(align.indent * 9 - indent, w - 1)) : 0
   return { ...box, turn: up ? [box.x, box.y + height, -Math.PI / 2] : [box.x + w, box.y, Math.PI / 2],
-    type: 's', lines, parts, h, style: { font, align: { ...align, v } }, x: 0, y: 0, w: height, boxH: w, indent, left: 0, right: height }
+    type: 's', lines, parts, h, style: { font, align: { ...align, v } }, x: 0, y: v === 'top' ? away : 0, w: height, boxH: w - away, indent, left: 0, right: height }
 }
 
 function layoutText(ctx, box, { X, cols, cellAt, mergeAt, blocked, covered }) {
@@ -207,6 +220,9 @@ function layoutText(ctx, box, { X, cols, cellAt, mergeAt, blocked, covered }) {
   const both = align.h === 'distributed' // its indent counts on both sides
   const indent = align.indent * 9 * (h === 'center' && !both ? 0 : 1)
   const inner = Math.max(1, box.w - 2 * PAD - indent * (both ? 2 : 1))
+  // An accounting underline is as wide as the cell, whatever the indent and the length of the text, but under a number only as wide
+  // as that, unless its format fills the cell.
+  if (isAccounting(font) && (type !== 'n' || box.filled)) box = { ...box, span: [box.x + PAD, Math.max(1, box.w - 2 * PAD)] }
   let lines, parts, left = box.x, right = box.x + box.w
   // General numbers are rounded to the column instead, as without shrinking.
   if (align.shrink && box.value === undefined) {
@@ -235,38 +251,43 @@ function layoutText(ctx, box, { X, cols, cellAt, mergeAt, blocked, covered }) {
   return { ...box, lines, parts, h, boxH: box.h, indent, inner, left, right }
 }
 
-function drawText(ctx, { x, y, w, boxH, h, lines, parts, evenEnds, indent, inner, left, right, type, turn, style: { font, align } }) {
-  const line = lineHeight(font), total = lines.length * line
+function drawText(ctx, { x, y, w, boxH, h, lines, parts, indent, inner, left, right, type, turn, span, style: { font, align } }) {
+  const room = underlineRoom(font), line = lineHeight(font) + room, total = lines.length * line
   ctx.save()
   if (turn) { ctx.translate(turn[0], turn[1]); ctx.rotate(turn[2]) }
   ctx.beginPath()
   ctx.rect(left, y, right - left, boxH)
   ctx.clip()
-  ctx.font = cssFont(font)
+  const plain = { ...font, script: undefined }, height = lineHeight(plain)
+  ctx.font = cssFont(plain)
   ctx.fillStyle = font.color
   ctx.textAlign = h
   const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } = ctx.measureText('0')
+  // Superscript and subscript leave the baseline of the full size; the extra room for superscript is above it.
+  const shift = font.script ? (font.script === 'superscript' ? line - room - height : 0) - SCRIPTS[font.script].rise * px(plain) : 0
+  ctx.font = cssFont(font)
   const tx = h === 'left' ? x + PAD + indent : h === 'right' ? x + w - PAD - indent : x + w / 2 + 0.5
   let ty = align.v === 'top' ? y + 1 : align.v === 'bottom' ? y + boxH - total : y + (boxH - total) / 2
   let gap = 0
-  if (evenEnds && align.v === 'distributed') { gap = Math.max(0, (boxH - total) / (lines.length + 1)); ty = y + gap }
-  else if (align.v === 'justify' || align.v === 'distributed' && lines.length > 1) { gap = Math.max(0, (boxH - 1 - total) / (lines.length - 1 || 1)); ty = y + 1 }
+  if (align.v === 'justify' || align.v === 'distributed' && lines.length > 1) { gap = Math.max(0, (boxH - 1 - total) / (lines.length - 1 || 1)); ty = y + 1 }
   if (total > boxH && lines.length > 1) ty = y + 1 // keep the first line readable when the row is too low
   for (const [i, text] of lines.entries()) {
-    const base = ty + (line - ascent - descent) / 2 + ascent
+    const base = ty + (height - ascent - descent) / 2 + ascent + shift
     ty += line + gap
+    // Only the last line has an accounting underline, and a number that does not fit has none.
+    const bare = isAccounting(font) && (i < lines.length - 1 || type === 'n' && /^#+$/.test(text)), look = bare ? { ...font, underline: false } : font
     if (parts?.[i]) {
       const start = x + PAD + indent, [last, end] = parts[i].at(-1)
       ctx.textAlign = 'left'
       for (const [piece, at] of parts[i]) ctx.fillText(piece, start + at, base)
-      drawLines(ctx, font, start, base, end + ctx.measureText(last).width)
+      drawLines(ctx, look, start, base, end + ctx.measureText(last).width, span)
       ctx.textAlign = h
       continue
     }
     if (type === 'n') ctx.fillText(text, tx, base, inner)
     else ctx.fillText(text, tx, base)
     const full = ctx.measureText(text).width, tw = type === 'n' ? Math.min(inner, full) : full
-    drawLines(ctx, font, h === 'left' ? tx : h === 'right' ? tx - tw : tx - tw / 2, base, tw)
+    drawLines(ctx, look, h === 'left' ? tx : h === 'right' ? tx - tw : tx - tw / 2, base, tw, span)
   }
   ctx.restore()
 }
