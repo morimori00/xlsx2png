@@ -2,7 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { createCanvas } from '@napi-rs/canvas'
-import { drawChart, readChart } from '../src/chart.js'
+import { drawChart, readChart, wholeShares } from '../src/chart.js'
+import { seriesColor } from '../src/color.js'
 import { readTheme } from '../src/drawing.js'
 import { splitPoints } from '../src/of-pie.js'
 import { readWorkbook } from '../src/xlsx.js'
@@ -39,7 +40,8 @@ test('which points are in the second part', () => {
   assert.equal(split('auto', undefined, [1, 1, 1, 1, 1, 1, 1, 1, 1, 1]), '0000001111')
   assert.equal(split('pos', 1, [1, 2, 3]), '001')
   assert.equal(split('pos', 0, [1, 2, 3]), '000')
-  assert.equal(split('pos', 32000, [1, 2, 3]), '011', 'the first point stays')
+  assert.equal(split('pos', 32000, [1, 2, 3]), '111')
+  assert.equal(split('auto', undefined, [1]), '0', 'the first point stays')
   assert.equal(split('val', 10, [10, 9, null, 11, 3]), '01001')
   assert.equal(split('percent', 10, [10, 9, 71, 10]), '0100')
   assert.equal(split('cust', undefined, [1, 2, 3, 4], [0, 2, 99, -1]), '1010')
@@ -105,4 +107,13 @@ test('nothing or everything in the second part, and bad input', () => {
 test('the sample has all its charts', async () => {
   const { shapes } = await (await readWorkbook(await readFile(new URL('samples/pie-of-pie.xlsx', import.meta.url)))).sheet(0)
   assert.equal(shapes.length, 12)
+})
+
+test('colours of many points and whole percents, as measured in Excel for Mac 16.94', () => {
+  const colors = 'FFFFFF 000000 E7E6E6 44546A 4F81BD C0504D 9BBB59 8064A2 4BACC6 F79646'.split(' ')
+  assert.deepEqual([[0, 5], [5, 12], [7, 12], [0, 19], [18, 19]].map(([i, n]) => seriesColor(i, colors, n)), ['#4f81bd', '#cc7b38', '#c0504d', '#3c6494', '#b6c3dc'])
+  const percents = values => wholeShares(values).map(v => Math.round(v * 100))
+  assert.deepEqual(percents([15, 12, 17, 18, 21, 3, 4, 2]), [16, 13, 19, 20, 23, 3, 4, 2])
+  assert.deepEqual([percents([1, 1, 1]), percents([30, 30, 30, 1, 1]), percents([5, 5, 5, 5, 5, 5, 1])], [[34, 33, 33], [32, 33, 33, 1, 1], [16, 16, 16, 16, 16, 16, 4]])
+  assert.deepEqual([percents([]), percents([null, 0])], [[], [0, 0]])
 })

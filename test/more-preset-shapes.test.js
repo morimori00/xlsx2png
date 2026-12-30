@@ -50,7 +50,7 @@ test('parts of a shape are lighter or darker', () => {
 test('flips', () => check('wedgeRoundRectCallout', [[0.7, 1.05]], [[0.3, 1.05]], { flip: 'flipH="1"' }))
 
 test('every preset can be calculated, whatever its size and adjustments', () => {
-  assert.equal(new Set(KINDS).size, 173)
+  assert.equal(new Set(KINDS).size, 181)
   const numbers = [], ctx = new Proxy({}, { get: (_, name) => (...args) => { if (name === 'ellipse') args.pop(); numbers.push(...args) } })
   for (const kind of KINDS) {
     const names = presets.split(`\n${kind}|`)[1].split('|')[0].split(',').map(g => g.split(' ')[0])

@@ -1,4 +1,4 @@
-import { drawLabels, drawPie, labelOf, labelText } from './chart.js'
+import { drawLabels, drawPie, labelOf, labelText, wholeShares } from './chart.js'
 import { readLine, stroke } from './drawing.js'
 import { kid, kids, number } from './xml.js'
 
@@ -19,9 +19,9 @@ export function splitPoints({ split, at, points }, values) {
   if (split === 'cust') return values.map((_, i) => points.has(i))
   if (at !== undefined && split === 'val') return values.map(v => v !== null && v < at)
   if (at !== undefined && split === 'percent') return values.map(v => v !== null && v * 100 / total < at)
-  // The last points; by default a third of them. The first point always stays in the first pie.
-  const last = split === 'pos' && at !== undefined ? Math.trunc(at) : Math.ceil(count / 3)
-  return values.map((_, i) => i > 0 && i >= count - last)
+  // The last points; by default a third of them, without the first point.
+  const last = split === 'pos' && at !== undefined ? Math.trunc(at) : Math.min(count - 1, Math.ceil(count / 3))
+  return values.map((_, i) => i >= count - last)
 }
 
 /** Draws the first pie, whose slice on the right stands for the points of the second pie or bar. */
@@ -39,6 +39,7 @@ export function drawOfPie(ctx, m, g, area) {
   // Pulling out "Other" itself does not make the pies smaller.
   const most = Math.max(0, s.explosion, ...[...s.points].map(([i, p]) => i < n ? p.explosion ?? 0 : 0)) / 100, radius = outer / (1 + most)
   const left = (area.l + area.r - wide * outer) / 2, x1 = left + outer, x2 = left + outer * (2 + space) + (bar ? 0 : outer2), y = (area.t + area.b) / 2, half = other / total * Math.PI
+  const shares = wholeShares(s.values), whole = [...shares, shares.reduce((a, v, i) => second[i] ? a + v : a, 0)]
 
   if (other && lines) {
     const up = Math.sin(Math.min(half, Math.PI / 2)) * radius, x = x1 + (s.points.get(n)?.explosion ?? s.explosion) / 100 * radius + Math.cos(Math.min(half, Math.PI / 2)) * radius
@@ -48,7 +49,7 @@ export function drawOfPie(ctx, m, g, area) {
     for (const side of [-1, 1]) { ctx.moveTo(x, y + side * up); ctx.lineTo(to[0], y + side * to[1]) }
     stroke(ctx, lines)
   }
-  const labels = [], pie = (series, x, radius) => drawPie(ctx, m, { ...g, series: [series], start: 90 + half * 180 / Math.PI, radius, total, labels }, { l: x, r: x, t: y, b: y })
+  const labels = [], pie = (series, x, radius) => drawPie(ctx, m, { ...g, series: [series], start: 90 + (other === total ? 0 : half * 180 / Math.PI), radius, total, whole, labels }, { l: x, r: x, t: y, b: y })
   pie(first, x1, radius)
   if (!bar) pie(rests, x2, radius * size)
   let top = y - outer2
@@ -60,7 +61,7 @@ export function drawOfPie(ctx, m, g, area) {
     if (style.fill) { ctx.fillStyle = style.fill; ctx.fill() }
     stroke(ctx, style)
     top += height
-    const l = labelOf(rests, i), text = labelText(l, rests, i, v / total)
+    const l = labelOf(rests, i), text = labelText(l, rests, i, v / total, whole[i])
     if (text) labels.push(l.position === 'outEnd' ? [l, text, x2 + outer2 + 5, middle, 'left'] : l.position === 'inEnd' ? [l, text, x2 + outer2 - 4, middle, 'right'] : [l, text, x2 + outer2 / 2, middle])
   })
   drawLabels(ctx, m, labels)
