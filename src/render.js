@@ -1,3 +1,4 @@
+import { fillPainter } from './cellfill.js'
 import { drawBar, drawIcon } from './conditional.js'
 import { drawShape } from './drawing.js'
 import { drawButton } from './filter.js'
@@ -105,8 +106,10 @@ export function renderSheet(sheet, createCanvas, scale) {
     if (box.w > 0 && box.h > 0) boxes.push(box)
   }
 
+  const paintFill = fillPainter(ctx, createCanvas, scale)
   for (const { x, y, w, h, style } of boxes) {
     if (!style.fill) continue
+    if (typeof style.fill !== 'string') { paintFill(style.fill, x, y, w + 1, h + 1); continue }
     ctx.fillStyle = style.fill
     ctx.fillRect(x, y, w + 1, h + 1)
   }
