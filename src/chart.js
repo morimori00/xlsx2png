@@ -3,12 +3,14 @@ import { baseFont, drawTextBox, emu, layoutText, readFill, readFont, readLine, r
 import { drawErrorBars, errorSpans, readErrorBars } from './errorbars.js'
 import { lineHeight } from './fonts.js'
 import { formatValue, general } from './format.js'
+import { addLevels, drawLevels, flatten, readLevels, splitLevels } from './levels.js'
+import { drawSurface, readSurface, scaleSurface } from './surface.js'
 import { cssFont, wrap } from './text.js'
 import { isOn, kid, kids, number } from './xml.js'
 
 // ---- Reading ----
 
-const TYPES = ['areaChart', 'barChart', 'lineChart', 'stockChart', 'scatterChart', 'bubbleChart', 'pieChart', 'doughnutChart', 'ofPieChart', 'radarChart'] // also the drawing order
+const TYPES = ['areaChart', 'barChart', 'lineChart', 'stockChart', 'scatterChart', 'bubbleChart', 'pieChart', 'doughnutChart', 'ofPieChart', 'radarChart', 'surfaceChart'] // also the drawing order
 const val = (node, name, fallback) => kid(node, name)?.attrs.val ?? (kid(node, name) ? '1' : fallback)
 /** An on/off element. Files of Excel 2007 mean "off" when they leave one out, later ones "on". */
 const on = (node, name, theme) => isOn(val(node, name, theme.excel2007 ? '0' : '1'))
@@ -21,7 +23,6 @@ function readData(node, lookup) {
   if (!ref) return null
   if (!cache) return lookup(kid(ref, 'f')?.text ?? '')
   const source = kid(cache, 'lvl') ?? cache, numeric = /^num/.test(ref.name), code = kid(cache, 'formatCode')?.text ?? 'General'
-  // ponytail: of multi-level categories only the innermost level is shown
   const count = Math.min(MAX_POINTS, num(cache, 'ptCount', 0)), values = Array(count).fill(null), codes = Array(count).fill(code)
   for (const p of kids(source, 'pt')) {
     const i = number(p.attrs.idx, -1), v = kid(p, 'v')?.text ?? ''
@@ -29,7 +30,7 @@ function readData(node, lookup) {
     values[i] = numeric ? v.trim() !== '' && Number.isFinite(+v) ? +v : null : v
     if (p.attrs.formatCode) codes[i] = p.attrs.formatCode
   }
-  return { values, codes }
+  return { values, codes, levels: readLevels(cache, count) }
 }
 const shown = ({ values, codes }, date1904) => values.map((v, i) => v === null ? '' : typeof v === 'number' ? formatValue(v, codes[i], date1904) : String(v))
 
@@ -77,7 +78,8 @@ function readSeries(node, { type, theme, font, lookup, labels, date1904, vary, s
     return { symbol, size: num(m, 'size', 5) * 96 / 72, fill: readFill(spPr, theme, own), ...readLine(kid(spPr, 'ln'), theme, own, 1) }
   }
   const main = paint(props, color)
-  const cats = readData(kid(node, 'cat') ?? kid(node, 'xVal'), lookup), vals = readData(kid(node, 'val') ?? kid(node, 'yVal'), lookup) ?? { values: [], codes: [] }
+  const vals = readData(kid(node, 'val') ?? kid(node, 'yVal'), lookup) ?? { values: [], codes: [] }
+  const cats = splitLevels(readData(kid(node, 'cat') ?? kid(node, 'xVal'), lookup), vals.values.length, (v, code) => shown({ values: [v], codes: [code] }, date1904)[0])
   const points = new Map(kids(node, 'dPt').map(p => {
     const i = num(p, 'idx', 0), base = vary ? seriesColor(i, theme.colors) : main.fill
     return [i, { ...paint(kid(p, 'spPr'), base), marker: kid(p, 'marker') && marker(kid(p, 'marker'), base), explosion: num(p, 'explosion') }]
@@ -100,7 +102,7 @@ function readAxis(node, theme, font, lookup) {
     id: val(node, 'axId'), kind: node.name, hidden: on(node, 'delete', theme), side: val(node, 'axPos', 'l'), cross: val(node, 'crossAx'), crosses: val(node, 'crosses', 'autoZero'), crossesAt: num(node, 'crossesAt'),
     min: num(s, 'min'), max: num(s, 'max'), log: num(s, 'logBase'), reverse: val(s, 'orientation') === 'maxMin', major: num(node, 'majorUnit'), majorTime: val(node, 'majorTimeUnit', 'days'), baseTime: val(node, 'baseTimeUnit'),
     code: format && !isOn(format.sourceLinked) ? format.formatCode : null, grid: grid && readLine(kid(kid(grid, 'spPr'), 'ln'), theme, '#868686', 1),
-    ...readLine(kid(kid(node, 'spPr'), 'ln'), theme, '#868686', 1), tick: val(node, 'majorTickMark', 'cross'), labels: val(node, 'tickLblPos', 'nextTo'), skip: num(node, 'tickLblSkip'),
+    ...readLine(kid(kid(node, 'spPr'), 'ln'), theme, '#868686', 1), tick: val(node, 'majorTickMark', 'cross'), labels: val(node, 'tickLblPos', 'nextTo'), skip: num(node, 'tickLblSkip'), flat: isOn(val(node, 'noMultiLvlLbl', '0')),
     font: textFont(node, theme, font), rotation: turn?.rot === undefined || Math.abs(turn.rot) > 5400000 ? null : turn.rot / 60000, upright: /^(eaVert|wordArtVert)/.test(turn?.vert ?? ''),
     title: readTitle(kid(node, 'title'), theme, { ...font, bold: true }, lookup), between: val(node, 'crossBetween', 'between') === 'between', units: { hundreds: 100, thousands: 1e3, tenThousands: 1e4, hundredThousands: 1e5, millions: 1e6, tenMillions: 1e7, hundredMillions: 1e8, billions: 1e9 }[val(kid(node, 'dispUnits'), 'builtInUnit')] ?? 1
   }
@@ -117,12 +119,13 @@ export function readChart(root, theme, lookup, warn) {
     if (!/Chart$/.test(node.name)) continue
     const type = node.name.replace('3D', '')
     if (!TYPES.includes(type)) { warn(`chart type not supported: ${node.name}`); continue }
-    if (type !== node.name || type === 'ofPieChart') warn(`${node.name} is drawn as a flat ${type === 'ofPieChart' ? 'pie' : type.replace('Chart', '')} chart`)
+    if (type !== 'surfaceChart' && (type !== node.name || type === 'ofPieChart')) warn(`${node.name} is drawn as a flat ${type === 'ofPieChart' ? 'pie' : type.replace('Chart', '')} chart`)
     const pie = /pie|doughnut/i.test(type), series = kids(node, 'ser'), vary = on(node, 'varyColors', theme) && (pie || series.length === 1), labels = readLabels(kid(node, 'dLbls'), theme, font, null)
     const style = val(node, 'scatterStyle') ?? val(node, 'radarStyle')
     const context = { type, theme, font, lookup, labels, date1904, vary: vary && !['lineChart', 'scatterChart', 'radarChart'].includes(type), style, markers: type === 'lineChart' ? isOn(val(node, 'marker', '0')) : type === 'scatterChart' ? style !== 'line' && style !== 'smooth' : style === 'marker' }
     const bars = kid(node, 'upDownBars'), high = kid(node, 'hiLowLines')
     groups.push({
+      surface: type === 'surfaceChart' ? readSurface(node, chart, theme) : null,
       type, series: series.map(s => readSeries(s, context)).sort((a, b) => a.order - b.order), horizontal: val(node, 'barDir') === 'bar', grouping: val(node, 'grouping', 'standard'), filled: style === 'filled',
       gap: num(node, 'gapWidth', 150) / 100, overlap: num(node, 'overlap', 0) / 100, start: num(node, 'firstSliceAng', 0), hole: type === 'doughnutChart' ? num(node, 'holeSize', 50) / 100 : 0, bubble: num(node, 'bubbleScale', 100) / 100,
       axes: kids(node, 'axId').map(a => a.attrs.val), high: high && readLine(kid(kid(high, 'spPr'), 'ln'), theme, '#000000', 1),
@@ -150,6 +153,8 @@ export function readChart(root, theme, lookup, warn) {
 
 // ---- Drawing ----
 
+export { categoryScale, drawTitle, label, textSize, valueScale, widthOf } // for surface.js
+
 const named = (font, text) => ({ ...font, name: /[^\0-\u024f]/.test(text) ? font.ea : font.latin })
 const widthOf = (ctx, font, text) => { ctx.font = cssFont(named(font, text)); return ctx.measureText(text).width }
 
@@ -172,7 +177,7 @@ const nice = (span, count) => {
 }
 
 /** Limits and tick values of a value axis, chosen as Excel does when the file leaves them open. */
-function valueScale(axis, low, high, length) {
+function valueScale(axis, low, high, length, spare = 0.05) {
   if (!(low <= high)) [low, high] = [0, 1]
   if (axis.log > 1) {
     const at = v => Math.log(v) / Math.log(axis.log), min = axis.min > 0 ? at(axis.min) : Math.floor(at(low > 0 ? low : 1)), max = axis.max > 0 ? at(axis.max) : Math.max(min + 1, Math.ceil(at(high > 0 ? high : 10)))
@@ -186,8 +191,8 @@ function valueScale(axis, low, high, length) {
   if (min === max) max = min + 1
   if (min > max) [min, max] = [max - 1, max]
   const room = max - min, count = Math.min(10, Math.max(1, Math.floor(length / Math.max(18, lineHeight(named(axis.font, '0')) * 0.95))))
-  // Excel leaves at least 5% free beyond the data.
-  const top = axis.max === undefined && max > 0 ? max + room * 0.05 : max, bottom = axis.min === undefined && min < 0 ? min - room * 0.05 : axis.min === undefined && min > 0 ? min - room / 2 : min
+  // Excel leaves at least 5% free beyond the data, but not in surface charts.
+  const top = axis.max === undefined && max > 0 ? max + room * spare : max, bottom = axis.min === undefined && min < 0 ? min - room * spare : axis.min === undefined && min > 0 ? min - room / 2 : min
   const step = axis.major > 0 && (top - bottom) / axis.major < 1000 ? axis.major : nice(top - bottom, count)
   if (axis.max === undefined) max = Math.ceil(top / step - 1e-9) * step
   if (axis.min === undefined) min = Math.floor(bottom / step + 1e-9) * step
@@ -205,6 +210,9 @@ function categoryScale(axis, series, date1904) {
   const plain = { count, slot: i => i, text: i => source ? source.text[i] ?? '' : String(i + 1), code: source?.codes[0] }
   if (axis.kind !== 'dateAx' || !source?.values.length || source.values.some(v => typeof v !== 'number')) {
     if (axis.code && source) plain.text = i => typeof source.values[i] === 'number' ? formatValue(source.values[i], axis.code, date1904) : source.text[i] ?? ''
+    if (source?.levels?.length) {
+      if (axis.flat) { const flat = flatten(source.text, source.levels); plain.text = i => flat[i] ?? '' } else plain.levels = source.levels
+    }
     return plain
   }
   const shift = date1904 ? 1462 : 0, days = source.values.map(v => v + shift), sorted = [...new Set(days)].sort((a, b) => a - b), gap = Math.min(...sorted.slice(1).map((v, i) => v - sorted[i]))
@@ -303,13 +311,16 @@ export function drawChart(ctx, m, w, h) {
     drawTitle(ctx, m.title, at ? at.x * w : (w - tw) / 2 - 1, at ? at.y * h : area.t, tw + 2, th, 0)
     if (!m.title.overlay) area.t += th + 5
   }
+  const surface = m.groups.find(g => g.surface)
+  if (surface) scaleSurface(m, surface, area)
   if (m.legend) drawLegend(ctx, m, area, w, h)
 
-  const round = m.groups.filter(g => /pie|doughnut/i.test(g.type)), radar = m.groups.filter(g => g.type === 'radarChart'), flat = m.groups.filter(g => !round.includes(g) && !radar.includes(g))
+  const round = m.groups.filter(g => /pie|doughnut/i.test(g.type)), radar = m.groups.filter(g => g.type === 'radarChart'), flat = m.groups.filter(g => !round.includes(g) && !radar.includes(g) && !g.surface)
   const fixed = m.layout && m.layout.w > 0 && m.layout.h > 0 && { l: m.layout.x * w, t: m.layout.y * h, r: (m.layout.x + m.layout.w) * w, b: (m.layout.y + m.layout.h) * h }
   if (flat.length) drawPlot(ctx, m, flat, fixed || area, !!fixed && m.layout.inner)
   for (const g of round) drawPie(ctx, m, g, fixed || area)
   if (radar.length) drawRadar(ctx, m, radar, fixed || area)
+  if (surface) drawSurface(ctx, m, surface, fixed || area, !!fixed && m.layout.inner)
   ctx.restore()
 }
 
@@ -317,9 +328,12 @@ export function drawChart(ctx, m, w, h) {
 function drawLegend(ctx, m, area, w, h) {
   const { font, side, layout, overlay, hidden } = m.legend, row = Math.max(lineHeight(named(font, 'あ')) * 0.9, font.size * 1.6), first = m.groups[0]
   let entries = m.groups.flatMap(g => g.series.map((s, i) => ({ g, s, text: s.name ?? `系列${i + 1}`, paint: s })))
-  if (first.series[0]?.vary) entries = first.series[0].values.map((_, i) => ({ g: first, s: first.series[0], text: first.series[0].cats?.text[i] ?? String(i + 1), paint: first.series[0].color(i) }))
+  if (first.bands) {
+    entries = first.bands.map((b, i) => ({ g: first, s: {}, text: b.text, paint: b, i }))
+    if (side !== 't' && side !== 'b') entries.reverse()
+  } else if (first.series[0]?.vary) entries = first.series[0].values.map((_, i) => ({ g: first, s: first.series[0], text: first.series[0].cats?.text[i] ?? String(i + 1), paint: first.series[0].color(i) }))
   else if (first.type === 'barChart' && (side === 'r' || side === 'l') && first.series.length === m.groups.flatMap(g => g.series).length && (first.horizontal !== /stacked/i.test(first.grouping))) entries.reverse()
-  entries = entries.map((e, i) => ({ ...e, i })).filter(e => !hidden.has(e.i))
+  entries = entries.map((e, i) => ({ i, ...e })).filter(e => !hidden.has(e.i))
   if (!entries.length) return
   const key = entries.some(e => ['lineChart', 'scatterChart', 'radarChart', 'stockChart'].includes(e.g.type)) ? 28 : 9, vertical = side === 'r' || side === 'l' || side === 'tr'
   const limit = vertical ? w * 0.4 : area.r - area.l
@@ -441,7 +455,7 @@ function drawPlot(ctx, m, groups, area, inner) {
     if (!values && !out.angle && widest > slot * every - 4) {
       const folded = out.items.map(i => { ctx.font = cssFont(named(axis.font, i.lines[0])); return wrap(ctx, i.lines[0], slot * every - 2) }), whole = folded.every((f, i) => f.length <= 3 && (f.length === 1 || /[\s\u3000-\u9fff]/.test(out.items[i].lines[0])))
       if (whole && slot * every > axis.font.size * 2.6) out.items.forEach((item, i) => { item.lines = folded[i] })
-      else if (axis.rotation === null && slot * every >= line * 0.8 && !scale.every && typeof scale.code !== 'undefined' && !/[ymd]/i.test(scale.code)) out.angle = widest > 60 || slot < line * 1.1 ? -90 : -45
+      else if (axis.rotation === null && slot * every >= line * 0.8 && !scale.every && typeof scale.code !== 'undefined' && !/[ymd]/i.test(scale.code)) out.angle = widest > 60 || slot < line * 1.1 || scale.levels ? -90 : -45
       else every = Math.max(every, axis.skip ?? Math.ceil((axis.rotation === null ? widest + 6 : line) / slot))
     }
     if (values) every = Math.max(1, Math.ceil((widest + 4) / slot))
@@ -458,7 +472,7 @@ function drawPlot(ctx, m, groups, area, inner) {
   let plot = { ...area }, axes = []
   for (let pass = 0; pass < 3; pass++) {
     measure(plot)
-    axes = all.flatMap(p => [layoutAxis(p, p.x, plot), layoutAxis(p, p.y, plot)])
+    axes = all.flatMap(p => [addLevels(layoutAxis(p, p.x, plot), (p.swap ? area.r - area.l : area.b - area.t) * 0.4), layoutAxis(p, p.y, plot)])
     if (inner) break
     plot = { ...area }
     const room = { l: 0, r: 0, t: 0, b: 0 }
@@ -521,14 +535,15 @@ function drawPlot(ctx, m, groups, area, inner) {
       }
       stroke(ctx, { ...axis, dash: null })
     }
-    const line = axis.font.size * 1.6, dir = a.far ? 1 : -1
+    const line = axis.font.size * 1.6, dir = a.far ? 1 : -1, gap = a.levels ? 3 : 0
+    if (a.levels) drawLevels(ctx, a, X, Y, { label, widthOf, stroke })
     for (const item of a.items) {
-      if (vertical) label(ctx, axis.font, item.lines[0], X(a.edge) + dir * 7, Y(item.t), a.far ? 'left' : 'right')
+      if (vertical) label(ctx, axis.font, item.lines[0], X(a.edge) + dir * (7 + gap), Y(item.t), a.far ? 'left' : 'right')
       else if (a.angle) {
         let t = item.lines[0]
         while (t.length > 1 && widthOf(ctx, axis.font, t) > a.longest + 1) t = t.replace(/.…?$/u, '…').replace(/^…$/, '')
-        label(ctx, axis.font, t, X(item.t), Y(a.edge) - dir * 7, (a.angle < 0) !== a.far ? 'right' : 'left', a.angle)
-      } else item.lines.forEach((t, k) => label(ctx, axis.font, t, X(item.t), Y(a.edge) - dir * (5 + (a.far ? item.lines.length - k - 0.5 : k + 0.5) * line)))
+        label(ctx, axis.font, t, X(item.t), Y(a.edge) - dir * (7 + gap), (a.angle < 0) !== a.far ? 'right' : 'left', a.angle)
+      } else item.lines.forEach((t, k) => label(ctx, axis.font, t, X(item.t), Y(a.edge) - dir * (5 + gap + (a.far ? item.lines.length - k - 0.5 : k + 0.5) * line)))
     }
     if (axis.title) {
       const [tw, th] = textSize(ctx, axis.title.text, (vertical ? plot.b - plot.t : plot.r - plot.l) * 0.9), at = axis.title.layout, angle = axis.title.rotation ?? (vertical ? axis.title.upright ? 0 : -90 : 0)
