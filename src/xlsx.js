@@ -446,6 +446,7 @@ export async function readWorkbook(data) {
       const tableRoots = await decorations('table', root => root), tables = tableRoots.flatMap(root => readTable(root, styles.tableStyle) ?? [])
       const pivots = await decorations('pivotTable', root => readPivot(root, styles.tableStyle))
       const sheet = readSheet(sheetXml, styles, strings, rich, date1904, shapes, [...tables, ...pivots], marks), rules = readRules(sheet.root, styles.dxfs, styles.color, styles.readDxf)
+      const background = related.find(r => r.type === 'image' && r.id === (kid(sheet.root, 'picture')?.attrs.id ?? ''))
       sheet.filters = [sheet.root, ...tableRoots].flatMap(root => readFilter(root, sheet.rows, sheet.cols))
       delete sheet.root
       // Lists take their items from cells: from the first column of the range, on this sheet if it names none.
@@ -462,6 +463,7 @@ export async function readWorkbook(data) {
       }
       for (const [s, parts] of newer) s.model = readChartEx(parts, theme, ref => cellsOf(ref, book), warn)
       sheet.pictures = theme.pictures.filter(f => typeof f.picture !== 'string')
+      if (background) sheet.pictures.push(sheet.background = { picture: await picture(background.path) })
       const slicers = every.filter(s => s.kind === 'slicer')
       if (slicers.length) {
         await loadSlicers(slicers, { sheetParts: related, bookParts: rels, read, warn, findTable: tableFinder(xml => readValues(xml, styles, strings, date1904)), styles, date1904, unescape })
