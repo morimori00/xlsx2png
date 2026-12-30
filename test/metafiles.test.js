@@ -31,14 +31,14 @@ const wmf = (box, ...records) => {
   return Buffer.concat([...box ? [u32(0x9ac6cdd7), i16(0, ...box, 96, 0, 0, 0)] : [], head, body])
 }
 
-/** Draws a metafile on white: at(x, y) as '#rrggbb', box(color) as [left, top, right, bottom]. */
+/** Draws a metafile on white: at(x, y) as '#rrggbb', box(color) as [left, top, right, bottom], box() that of everything. */
 function draw(file, w = 100, h = 100, budget = metafileBudget()) {
   const canvas = createCanvas(w, h), ctx = canvas.getContext('2d')
   ctx.fillStyle = '#ffffff'
   ctx.fillRect(0, 0, w, h)
   readMetafile(file, createCanvas, budget).play(ctx, w, h)
   const { data } = ctx.getImageData(0, 0, w, h), at = (x, y) => '#' + Buffer.from(data.subarray((y * w + x) * 4, (y * w + x) * 4 + 3)).toString('hex')
-  return { at, box: color => { let b = null; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (at(x, y) === color) b = b ? [Math.min(b[0], x), b[1], Math.max(b[2], x), y] : [x, y, x, y]; return b } }
+  return { at, box: color => { let b = null; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (color ? at(x, y) === color : at(x, y) !== WHITE) b = b ? [Math.min(b[0], x), b[1], Math.max(b[2], x), y] : [x, y, x, y]; return b } }
 }
 const RED = '#ff0000', BLUE = '#0000ff', WHITE = '#ffffff'
 
@@ -108,7 +108,7 @@ test('WMF: placeable or not, y up, and the lowest free object number', () => {
 })
 test('WMF: text in a code page', () => {
   const body = Buffer.concat([wrec(0x20b, i16(0, 0)), wrec(0x20c, i16(100, 100)), wrec(0x102, i16(1)), wrec(0x209, rgb('ff0000')), wrec(0x2fb, i16(-20, 0, 0, 0, 400), Buffer.from([0, 0, 0, 128, 0, 0, 0, 0]), Buffer.alloc(32, 'Arial\0')), wrec(0x12d, i16(0)), wrec(0xa32, i16(20, 10, 4, 0), Buffer.from([0x93, 0xfa, 0x96, 0x7b]), i16(10, 20, 10, 20))])
-  const [l, , r] = draw(wmf([0, 0, 100, 100], body)).box(RED)
+  const [l, , r] = draw(wmf([0, 0, 100, 100], body)).box() // thin strokes may have no pixel in the pure colour
   assert.ok(l >= 10 && l < 20 && r > 45 && r < 62, `${l} ${r}`) // two characters, 30 px apart
 })
 
