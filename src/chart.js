@@ -2,6 +2,7 @@ import { seriesColor } from './color.js'
 import { baseFont, drawTextBox, emu, layoutText, readFill, readFont, readLine, readText, stroke } from './drawing.js'
 import { lineHeight } from './fonts.js'
 import { formatValue, general } from './format.js'
+import { addLevels, drawLevels, flatten, readLevels, splitLevels } from './levels.js'
 import { cssFont, wrap } from './text.js'
 import { isOn, kid, kids, number } from './xml.js'
 
@@ -20,7 +21,6 @@ function readData(node, lookup) {
   if (!ref) return null
   if (!cache) return lookup(kid(ref, 'f')?.text ?? '')
   const source = kid(cache, 'lvl') ?? cache, numeric = /^num/.test(ref.name), code = kid(cache, 'formatCode')?.text ?? 'General'
-  // ponytail: of multi-level categories only the innermost level is shown
   const count = Math.min(MAX_POINTS, num(cache, 'ptCount', 0)), values = Array(count).fill(null), codes = Array(count).fill(code)
   for (const p of kids(source, 'pt')) {
     const i = number(p.attrs.idx, -1), v = kid(p, 'v')?.text ?? ''
@@ -28,7 +28,7 @@ function readData(node, lookup) {
     values[i] = numeric ? v.trim() !== '' && Number.isFinite(+v) ? +v : null : v
     if (p.attrs.formatCode) codes[i] = p.attrs.formatCode
   }
-  return { values, codes }
+  return { values, codes, levels: readLevels(cache, count) }
 }
 const shown = ({ values, codes }, date1904) => values.map((v, i) => v === null ? '' : typeof v === 'number' ? formatValue(v, codes[i], date1904) : String(v))
 
@@ -76,7 +76,8 @@ function readSeries(node, { type, theme, font, lookup, labels, date1904, vary, s
     return { symbol, size: num(m, 'size', 5) * 96 / 72, fill: readFill(spPr, theme, own), ...readLine(kid(spPr, 'ln'), theme, own, 1) }
   }
   const main = paint(props, color)
-  const cats = readData(kid(node, 'cat') ?? kid(node, 'xVal'), lookup), vals = readData(kid(node, 'val') ?? kid(node, 'yVal'), lookup) ?? { values: [], codes: [] }
+  const vals = readData(kid(node, 'val') ?? kid(node, 'yVal'), lookup) ?? { values: [], codes: [] }
+  const cats = splitLevels(readData(kid(node, 'cat') ?? kid(node, 'xVal'), lookup), vals.values.length, (v, code) => shown({ values: [v], codes: [code] }, date1904)[0])
   const points = new Map(kids(node, 'dPt').map(p => {
     const i = num(p, 'idx', 0), base = vary ? seriesColor(i, theme.colors) : main.fill
     return [i, { ...paint(kid(p, 'spPr'), base), marker: kid(p, 'marker') && marker(kid(p, 'marker'), base), explosion: num(p, 'explosion') }]
@@ -98,7 +99,7 @@ function readAxis(node, theme, font, lookup) {
     id: val(node, 'axId'), kind: node.name, hidden: on(node, 'delete', theme), side: val(node, 'axPos', 'l'), cross: val(node, 'crossAx'), crosses: val(node, 'crosses', 'autoZero'), crossesAt: num(node, 'crossesAt'),
     min: num(s, 'min'), max: num(s, 'max'), log: num(s, 'logBase'), reverse: val(s, 'orientation') === 'maxMin', major: num(node, 'majorUnit'), majorTime: val(node, 'majorTimeUnit', 'days'), baseTime: val(node, 'baseTimeUnit'),
     code: format && !isOn(format.sourceLinked) ? format.formatCode : null, grid: grid && readLine(kid(kid(grid, 'spPr'), 'ln'), theme, '#868686', 1),
-    ...readLine(kid(kid(node, 'spPr'), 'ln'), theme, '#868686', 1), tick: val(node, 'majorTickMark', 'cross'), labels: val(node, 'tickLblPos', 'nextTo'), skip: num(node, 'tickLblSkip'),
+    ...readLine(kid(kid(node, 'spPr'), 'ln'), theme, '#868686', 1), tick: val(node, 'majorTickMark', 'cross'), labels: val(node, 'tickLblPos', 'nextTo'), skip: num(node, 'tickLblSkip'), flat: isOn(val(node, 'noMultiLvlLbl', '0')),
     font: textFont(node, theme, font), rotation: turn?.rot === undefined || Math.abs(turn.rot) > 5400000 ? null : turn.rot / 60000, upright: /^(eaVert|wordArtVert)/.test(turn?.vert ?? ''),
     title: readTitle(kid(node, 'title'), theme, { ...font, bold: true }, lookup), between: val(node, 'crossBetween', 'between') === 'between', units: { hundreds: 100, thousands: 1e3, tenThousands: 1e4, hundredThousands: 1e5, millions: 1e6, tenMillions: 1e7, hundredMillions: 1e8, billions: 1e9 }[val(kid(node, 'dispUnits'), 'builtInUnit')] ?? 1
   }
@@ -203,6 +204,9 @@ function categoryScale(axis, series, date1904) {
   const plain = { count, slot: i => i, text: i => source ? source.text[i] ?? '' : String(i + 1), code: source?.codes[0] }
   if (axis.kind !== 'dateAx' || !source?.values.length || source.values.some(v => typeof v !== 'number')) {
     if (axis.code && source) plain.text = i => typeof source.values[i] === 'number' ? formatValue(source.values[i], axis.code, date1904) : source.text[i] ?? ''
+    if (source?.levels?.length) {
+      if (axis.flat) { const flat = flatten(source.text, source.levels); plain.text = i => flat[i] ?? '' } else plain.levels = source.levels
+    }
     return plain
   }
   const shift = date1904 ? 1462 : 0, days = source.values.map(v => v + shift), sorted = [...new Set(days)].sort((a, b) => a - b), gap = Math.min(...sorted.slice(1).map((v, i) => v - sorted[i]))
@@ -432,7 +436,7 @@ function drawPlot(ctx, m, groups, area, inner) {
     if (!values && !out.angle && widest > slot * every - 4) {
       const folded = out.items.map(i => { ctx.font = cssFont(named(axis.font, i.lines[0])); return wrap(ctx, i.lines[0], slot * every - 2) }), whole = folded.every((f, i) => f.length <= 3 && (f.length === 1 || /[\s\u3000-\u9fff]/.test(out.items[i].lines[0])))
       if (whole && slot * every > axis.font.size * 2.6) out.items.forEach((item, i) => { item.lines = folded[i] })
-      else if (axis.rotation === null && slot * every >= line * 0.8 && !scale.every && typeof scale.code !== 'undefined' && !/[ymd]/i.test(scale.code)) out.angle = widest > 60 || slot < line * 1.1 ? -90 : -45
+      else if (axis.rotation === null && slot * every >= line * 0.8 && !scale.every && typeof scale.code !== 'undefined' && !/[ymd]/i.test(scale.code)) out.angle = widest > 60 || slot < line * 1.1 || scale.levels ? -90 : -45
       else every = Math.max(every, axis.skip ?? Math.ceil((axis.rotation === null ? widest + 6 : line) / slot))
     }
     if (values) every = Math.max(1, Math.ceil((widest + 4) / slot))
@@ -449,7 +453,7 @@ function drawPlot(ctx, m, groups, area, inner) {
   let plot = { ...area }, axes = []
   for (let pass = 0; pass < 3; pass++) {
     measure(plot)
-    axes = all.flatMap(p => [layoutAxis(p, p.x, plot), layoutAxis(p, p.y, plot)])
+    axes = all.flatMap(p => [addLevels(layoutAxis(p, p.x, plot), (p.swap ? area.r - area.l : area.b - area.t) * 0.4), layoutAxis(p, p.y, plot)])
     if (inner) break
     plot = { ...area }
     const room = { l: 0, r: 0, t: 0, b: 0 }
@@ -506,14 +510,15 @@ function drawPlot(ctx, m, groups, area, inner) {
       }
       stroke(ctx, { ...axis, dash: null })
     }
-    const line = axis.font.size * 1.6, dir = a.far ? 1 : -1
+    const line = axis.font.size * 1.6, dir = a.far ? 1 : -1, gap = a.levels ? 3 : 0
+    if (a.levels) drawLevels(ctx, a, X, Y, { label, widthOf, stroke })
     for (const item of a.items) {
-      if (vertical) label(ctx, axis.font, item.lines[0], X(a.edge) + dir * 7, Y(item.t), a.far ? 'left' : 'right')
+      if (vertical) label(ctx, axis.font, item.lines[0], X(a.edge) + dir * (7 + gap), Y(item.t), a.far ? 'left' : 'right')
       else if (a.angle) {
         let t = item.lines[0]
         while (t.length > 1 && widthOf(ctx, axis.font, t) > a.longest + 1) t = t.replace(/.…?$/u, '…').replace(/^…$/, '')
-        label(ctx, axis.font, t, X(item.t), Y(a.edge) - dir * 7, (a.angle < 0) !== a.far ? 'right' : 'left', a.angle)
-      } else item.lines.forEach((t, k) => label(ctx, axis.font, t, X(item.t), Y(a.edge) - dir * (5 + (a.far ? item.lines.length - k - 0.5 : k + 0.5) * line)))
+        label(ctx, axis.font, t, X(item.t), Y(a.edge) - dir * (7 + gap), (a.angle < 0) !== a.far ? 'right' : 'left', a.angle)
+      } else item.lines.forEach((t, k) => label(ctx, axis.font, t, X(item.t), Y(a.edge) - dir * (5 + gap + (a.far ? item.lines.length - k - 0.5 : k + 0.5) * line)))
     }
     if (axis.title) {
       const [tw, th] = textSize(ctx, axis.title.text, (vertical ? plot.b - plot.t : plot.r - plot.l) * 0.9), at = axis.title.layout, angle = axis.title.rotation ?? (vertical ? axis.title.upright ? 0 : -90 : 0)

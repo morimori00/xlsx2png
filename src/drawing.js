@@ -1,3 +1,4 @@
+import { drawEnd, endSize, readEnd } from './arrowheads.js'
 import { drawChart } from './chart.js'
 import { shapeColor, themeColors } from './color.js'
 import { shapeLineHeight } from './fonts.js'
@@ -93,7 +94,7 @@ function readShape(node, theme, groupFill) {
   }
   const style = kid(node, 'style'), geometry = kid(props, 'prstGeom'), kind = geometry?.attrs.prst ?? 'rect'
   const styled = name => { const ref = kid(style, name); return number(ref?.attrs.idx, 0) > 0 ? shapeColor(ref, theme.colors) : null }
-  const ln = kid(props, 'ln'), end = name => (kid(ln, name)?.attrs.type ?? 'none') !== 'none'
+  const ln = kid(props, 'ln')
   const blip = kid(node, 'blipFill'), crop = kid(blip, 'srcRect')?.attrs ?? {}
   const body = kid(node, 'txBody'), box = kid(body, 'bodyPr')?.attrs ?? {}, fontRef = kid(style, 'fontRef')
   return {
@@ -102,14 +103,14 @@ function readShape(node, theme, groupFill) {
     picture: kid(blip, 'blip')?.attrs.embed, crop: ['l', 't', 'r', 'b'].map(k => clamp(number(crop[k], 0) / 100000, 0, 1)),
     radius: clamp(number(/^val (\d+)$/.exec(kid(kid(geometry, 'avLst'), 'gd')?.attrs.fmla)?.[1], 16667) / 100000, 0, 0.5),
     fill: readFill(props, theme, styled('fillRef'), groupFill), ...readLine(ln, theme, styled('lnRef'), theme.lines[number(kid(style, 'lnRef')?.attrs.idx, 0) - 1]),
-    head: end('headEnd'), tail: end('tailEnd'),
+    head: readEnd(kid(ln, 'headEnd')), tail: readEnd(kid(ln, 'tailEnd')),
     text: readText(body, theme, baseFont(theme, fontRef?.attrs.idx === 'major' ? 'mj' : 'mn', 18, shapeColor(fontRef, theme.colors) ?? '#000000')),
     valign: { ctr: 'center', b: 'bottom' }[box.anchor] ?? 'top', wrap: box.wrap !== 'none', clip: box.vertOverflow === 'clip',
     inset: [emu(box.lIns, 91440), emu(box.tIns, 45720), emu(box.rIns, 91440), emu(box.bIns, 45720)]
   }
 }
 
-/** Gives the members of a group their box as fractions of the group's. A flipped group moves and flips them, but not their text. */
+/** Gives the members of a group their box as fractions of the group's. A flipped group moves and flips them. */
 function placeKids(members, { xfrm, flipH, flipV }) {
   const pair = (node, name, a, b) => { const p = kid(node, name)?.attrs; return [number(p?.[a], 0), number(p?.[b], 0)] }
   const [ox, oy] = pair(xfrm, 'chOff', 'x', 'y'), [ow, oh] = pair(xfrm, 'chExt', 'cx', 'cy')
@@ -221,11 +222,13 @@ export function drawShape(ctx, s, x, y, w, h) {
       ctx.restore()
     }
     for (const p of paths) if (p.stroke) { trace([p]); stroke(ctx, s) }
-    if (s.text.length && box) {
-      const [l, t, r, b] = box
+    if (s.text.length) {
+      const [l, t, r, b] = box ?? [0, 0, w, h]
       ctx.translate(s.flipH ? w - r : l, s.flipV ? h - b : t)
-      drawTextBox(ctx, s, r - l, b - t)
-    } else if (s.text.length) drawTextBox(ctx, s, w, h, s.kind === 'ellipse' ? [w * 0.1464, h * 0.1464] : [radius * 0.2929, radius * 0.2929])
+      // Excel turns the text of a vertically flipped shape upside down, and leaves it alone in a horizontally flipped one.
+      if (s.flipV) { ctx.translate(r - l, b - t); ctx.scale(-1, -1) }
+      drawTextBox(ctx, s, r - l, b - t, box ? [0, 0] : s.kind === 'ellipse' ? [w * 0.1464, h * 0.1464] : [radius * 0.2929, radius * 0.2929])
+    }
   }
   ctx.restore()
 }
@@ -252,37 +255,36 @@ function course({ preset, adjust, flipH, flipV }, w, h) {
   return points
 }
 
-// ponytail: every arrowhead is drawn as a medium triangle
 function drawConnector(ctx, s, w, h) {
-  const { line, lineWidth, head, tail } = s
-  if (!line || !lineWidth) return
-  const points = course(s, w, h), curved = /^curved/.test(s.preset)
-  if (points.length < 2) return
-  const length = points.reduce((sum, [x, y], i) => i ? sum + Math.hypot(x - points[i - 1][0], y - points[i - 1][1]) : 0, 0)
-  const size = Math.min(length, 3 * Math.max(lineWidth, 8 / 3))
-  /** Arrowhead at the first of `points`, along the first piece, or towards where a curve leaves the arrowhead. */
-  const arrowhead = ([tip, ...rest]) => {
-    const away = ([x, y]) => Math.hypot(x - tip[0], y - tip[1]), next = rest.find(p => !curved || away(p) >= size) ?? rest.at(-1)
-    const far = away(next) || 1, u = [(next[0] - tip[0]) / far, (next[1] - tip[1]) / far]
-    const inside = (d, side = 0) => [tip[0] + u[0] * d - u[1] * side, tip[1] + u[1] * d + u[0] * side]
-    return { corners: [tip, inside(size, size / 2), inside(size, -size / 2)], start: inside(size / 2), hidden: 1 + (curved ? Math.max(0, rest.findIndex(p => away(p) > size / 2)) : 0) }
+  const { line, lineWidth, head, tail } = s, points = course(s, w, h)
+  if (!line || !lineWidth || points.length < 2) return
+  const apart = ([x, y], [x2, y2]) => Math.hypot(x2 - x, y2 - y)
+  /** An end at the first point of `path`: its angle, where the line stops, and how many points that leaves out. */
+  const finish = (end, path) => {
+    const [tip] = path, { length, stop } = endSize(end, lineWidth), i = path.findIndex(p => apart(tip, p) >= length)
+    let from = path.at(i)
+    if (i > 0) {
+      // As in Excel, it points here from where the path is its length away, also around a corner.
+      const [x, y] = path[i - 1], a = [x - tip[0], y - tip[1]], d = [from[0] - x, from[1] - y]
+      const ad = a[0] * d[0] + a[1] * d[1], dd = d[0] ** 2 + d[1] ** 2, t = (Math.sqrt(Math.max(0, ad ** 2 + dd * (length ** 2 - a[0] ** 2 - a[1] ** 2))) - ad) / dd
+      from = [x + d[0] * t, y + d[1] * t]
+    }
+    const angle = Math.atan2(tip[1] - from[1], tip[0] - from[0]), left = path.findIndex(p => apart(tip, p) > stop)
+    return { tip, angle, stop, start: [tip[0] - Math.cos(angle) * stop, tip[1] - Math.sin(angle) * stop], cut: left < 0 ? path.length : left }
   }
-  const a = head && arrowhead(points), b = tail && arrowhead(points.toReversed())
-  // Stop inside the arrowhead, so that its tip stays sharp.
-  if (a) points.splice(0, a.hidden, a.start)
-  if (b) points.splice(-b.hidden, b.hidden, b.start)
-  ctx.beginPath()
-  ctx.moveTo(...points[0])
-  for (const p of points.slice(1)) ctx.lineTo(...p)
-  stroke(ctx, s)
-  ctx.fillStyle = line
-  for (const { corners } of [a, b].filter(Boolean)) {
+  const a = finish(head, points), b = finish(tail, points.toReversed())
+  if (points.slice(1).reduce((sum, p, i) => sum + apart(points[i], p), 0) > a.stop + b.stop) {
+    ctx.save()
     ctx.beginPath()
-    ctx.moveTo(...corners[0])
-    ctx.lineTo(...corners[1])
-    ctx.lineTo(...corners[2])
-    ctx.fill()
+    ctx.moveTo(...a.start) // stop inside the arrowhead, so that its tip stays sharp
+    for (const p of points.slice(a.cut, points.length - b.cut)) ctx.lineTo(...p)
+    ctx.lineTo(...b.start)
+    ctx.lineJoin = 'round'
+    stroke(ctx, s)
+    ctx.restore()
   }
+  drawEnd(ctx, head, ...a.tip, a.angle, s)
+  drawEnd(ctx, tail, ...b.tip, b.angle, s)
 }
 
 /** Width at a large size, scaled down: at small ones a canvas may round every letter to whole pixels, unlike Excel. */

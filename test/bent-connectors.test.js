@@ -57,6 +57,8 @@ test('arrowheads point along the piece they end', () => {
   check('bentConnector3', [[0.965, 0.975], [0.965, 1.025], [0.035, 0.025]], [[0.985, 0.93]], { ln: HEAD + TAIL })
   // The last piece has no length: the one before it counts.
   check('bentConnector3', [[1.01, 0.93], [0.985, 0.93]], [[0.965, 1.02], [1, 1.01]], { ln: TAIL, adjust: [100000] })
+  // The last piece is shorter than the arrowhead, which then comes around the corner, as in Excel for Mac 16.94.
+  check('bentConnector3', [[0.985, 0.92], [0.97, 0.5]], [[0.95, 1.04], [0.95, 0.97]], { ln: TAIL, adjust: [97000], width: 4 })
   // Turned with the curve, which comes from the upper left.
   const curve = draw('curvedConnector2', { w: 40, h: 40, ln: TAIL })
   assert.ok(curve(0.88, 0.81) && !curve(1.08, 0.78))
