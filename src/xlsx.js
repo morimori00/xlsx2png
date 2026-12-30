@@ -1,12 +1,14 @@
+import { readCellFill } from './cellfill.js'
 import { readChart, uncached } from './chart.js'
 import { applyTint } from './color.js'
 import { applyRules, formulaTexts, readRules } from './conditional.js'
 import { allShapes, readDrawing, readTheme } from './drawing.js'
 import { readFilter } from './filter.js'
 import { digitWidth } from './fonts.js'
+import { builtinPivotStyle, paintPivot, readPivot } from './pivot.js'
 import { builtinStyle, customStyles, paintTable, readTable } from './table.js'
 import { fillSparklines, readSparklines, sparklineTexts } from './sparkline.js'
-import { builtinFormats, formatColor, formatValue, general } from './format.js'
+import { builtinFormats, formatColor, formatsZero, formatValue, general } from './format.js'
 import { CellError, parseRange } from './formula.js'
 import { flag, isOn, kid, kids, number, parseXml } from './xml.js'
 
@@ -118,14 +120,7 @@ function readStyles(root, theme) {
     ...(/^(super|sub)script$/.test(kid(f, 'vertAlign')?.attrs.val) && { script: kid(f, 'vertAlign').attrs.val })
   }))
   if (!fonts.length) fonts.push({ name: 'Calibri', size: 11, bold: false, italic: false, strike: false, underline: false, color: '#000000' })
-  const fills = kids(kid(root, 'fills'), 'fill').map(f => {
-    const pattern = kid(f, 'patternFill')
-    if (!pattern) return color(kid(kid(kid(f, 'gradientFill'), 'stop'), 'color'))
-    const type = pattern.attrs.patternType ?? 'none'
-    if (type === 'none') return null
-    const fg = color(kid(pattern, 'fgColor')), bg = color(kid(pattern, 'bgColor'))
-    return type === 'solid' ? fg : bg ?? fg
-  })
+  const fills = kids(kid(root, 'fills'), 'fill').map(f => readCellFill(f, color))
   const readSide = (b, ...names) => {
     const s = names.map(n => kid(b, n)).find(Boolean), style = s?.attrs.style
     return style && style !== 'none' ? { style, color: color(kid(s, 'color')) ?? '#000000' } : null
@@ -158,18 +153,17 @@ function readStyles(root, theme) {
   }
   /** The part of a cell style that a conditional format or table style changes; `inner` are the lines between the cells of a table. */
   const readDxf = node => {
-    const f = kid(node, 'font'), pattern = kid(kid(node, 'fill'), 'patternFill'), font = {}, border = {}
+    const f = kid(node, 'font'), font = {}, border = {}
     for (const [key, tag] of [['bold', 'b'], ['italic', 'i'], ['strike', 'strike']]) if (kid(f, tag)) font[key] = flag(f, tag)
     if (kid(f, 'u')) font.underline = kid(f, 'u').attrs.val !== 'none'
     if (color(kid(f, 'color'))) font.color = color(kid(f, 'color'))
     for (const [side, line] of Object.entries(readBorder(kid(node, 'border')))) if (line) border[side] = line
-    // Unlike in cells, a solid fill has its colour in bgColor here.
-    const fill = pattern && pattern.attrs.patternType !== 'none' ? color(kid(pattern, 'bgColor')) ?? color(kid(pattern, 'fgColor')) : null
     const inner = { vertical: readSide(kid(node, 'border'), 'vertical'), horizontal: readSide(kid(node, 'border'), 'horizontal') }
-    return { font, border, inner, fill: fill ?? undefined, code: kid(node, 'numFmt')?.attrs.formatCode }
+    const none = (kid(node, 'border')?.kids ?? []).filter(s => (s.attrs.style ?? 'none') === 'none').map(s => s.name) // <vertical/>: no line there
+    return { font, border, inner, none, fill: readCellFill(kid(node, 'fill'), color, true) ?? undefined, code: kid(node, 'numFmt')?.attrs.formatCode }
   }
   const dxfs = kids(kid(root, 'dxfs'), 'dxf').map(readDxf), named = customStyles(root, dxfs)
-  return { xfs, digitWidth: digitWidth(fonts[0]), color, readDxf, dxfs, tableStyle: name => named.get(name) ?? builtinStyle(name, color) }
+  return { xfs, digitWidth: digitWidth(fonts[0]), color, readDxf, dxfs, tableStyle: name => named.get(name) ?? builtinStyle(name, color) ?? builtinPivotStyle(name, color) }
 }
 
 // ---- Sheet ----
@@ -182,7 +176,7 @@ function parseRef(ref) {
 }
 
 function readSheet(xml, { xfs, digitWidth, color }, strings, date1904, shapes, tables) {
-  const cells = [], blockers = [], rowInfo = new Map()
+  const cells = [], blockers = [], zeros = [], rowInfo = new Map()
   let row = -1
   const root = parseXml(xml, 'row', node => {
     row = Math.min(1048575, Math.max(0, number(node.attrs.r, row + 2) - 1)) | 0
@@ -195,11 +189,17 @@ function readSheet(xml, { xfs, digitWidth, color }, strings, date1904, shapes, t
       if (tint) style = { ...style, font: { ...style.font, color: '#' + PALETTE[tint + 7].toLowerCase() } }
       const cell = { r: row, c: col, ...value, style }
       if (col >= 16384) continue
+      if (cell.type === 'n' && rawValue(c, strings, date1904) === 0) zeros.push([cell, code])
       if (cell.text || style.fill || Object.values(style.border).some(Boolean)) cells.push(cell)
       // A formula giving "" looks empty but still stops text overflowing from its neighbours.
       if (!cell.text && kid(c, 'f')) blockers.push(cell)
     }
   })
+
+  // A hidden zero keeps its text: it still stops the text of its neighbours and counts for the row height.
+  // As in Excel, a number format with a section of its own for zeros still shows them.
+  const view = kid(kid(root, 'sheetViews'), 'sheetView')?.attrs
+  if (!isOn(view?.showZeros ?? '1')) for (const [cell, code] of zeros) cell.hidden = !formatsZero(code)
 
   for (const table of tables) styleTable(table, cells, rowInfo, xfs[0].style)
 
@@ -242,18 +242,19 @@ function readSheet(xml, { xfs, digitWidth, color }, strings, date1904, shapes, t
   }
   return {
     root, cols: widths.slice(0, lastCol + 1), rows, autoRows, cells, merges, shapes, sparklines, blockers: blockers.map(({ r, c }) => ({ r, c })), defaultCol: defaultWidth, plain: xfs[0].style,
-    showGrid: isOn(kid(kid(root, 'sheetViews'), 'sheetView')?.attrs.showGridLines ?? '1')
+    showGrid: isOn(view?.showGridLines ?? '1')
   }
 }
 
 /** Puts a table style behind the formatting of the cells: what differs from the default style of the workbook stays. */
 function styleTable(table, cells, rowInfo, plain) {
-  const [a, b] = (table.ref ?? '').split(':').map(parseRef), rows = [], existing = new Map(cells.map(cell => [cell.r * 16384 + cell.c, cell]))
+  const [a, b] = table.area ?? (table.ref ?? '').split(':').map(parseRef), rows = [], existing = new Map(cells.map(cell => [cell.r * 16384 + cell.c, cell]))
   if (!a || !b) return
   // ponytail: a table this long cannot be drawn anyway, and must not use up the memory
   const last = Math.min(b.r, a.r + 1e6 / (b.c - a.c + 1))
   for (let r = a.r; r <= last; r++) if (!isOn(rowInfo.get(r)?.hidden)) rows.push(r)
-  paintTable(table, rows, a.c, b.c, (r, c, { font, fill, border }) => {
+  const paint = table.layers ? paintPivot : paintTable
+  paint(table, rows, a.c, b.c, (r, c, { font, fill, border }) => {
     const cell = existing.get(r * 16384 + c), own = cell?.style ?? { ...plain, fill: null, border: {} }
     const style = { ...own, font: { ...own.font }, fill: own.fill ?? fill ?? null, border: { ...own.border } }
     for (const key in font) if (own.font[key] === plain.font[key]) style.font[key] = font[key]
@@ -358,9 +359,19 @@ export async function readWorkbook(data) {
         }
       }
 
-      const tableRoots = (await Promise.all(related.filter(r => r.type === 'table').map(r => read(r.path)))).flatMap(xml => xml ? parseXml(xml) : [])
-      const tables = tableRoots.flatMap(root => readTable(root, styles.tableStyle) ?? [])
-      const sheet = readSheet(sheetXml, styles, strings, date1904, shapes, tables), rules = readRules(sheet.root, styles.dxfs, styles.color, styles.readDxf)
+      /** What `use` makes of the parts of a type. They only decorate the sheet, so a damaged one is left out. */
+      const decorations = async (type, use) => (await Promise.all(related.filter(r => r.type === type).map(async r => {
+        try {
+          const xml = await read(r.path)
+          return xml ? use(parseXml(xml)) ?? [] : []
+        } catch {
+          warn(`${r.path} is damaged and was left out`)
+          return []
+        }
+      }))).flat()
+      const tableRoots = await decorations('table', root => root), tables = tableRoots.flatMap(root => readTable(root, styles.tableStyle) ?? [])
+      const pivots = await decorations('pivotTable', root => readPivot(root, styles.tableStyle))
+      const sheet = readSheet(sheetXml, styles, strings, date1904, shapes, [...tables, ...pivots]), rules = readRules(sheet.root, styles.dxfs, styles.color, styles.readDxf)
       sheet.filters = [sheet.root, ...tableRoots].flatMap(root => readFilter(root, sheet.rows, sheet.cols))
       delete sheet.root
       const book = await makeBook(target, [...formulaTexts(rules), ...charts.flatMap(([, root]) => uncached(root)), ...sparklineTexts(sheet.sparklines)], rules.length > 0 || sheet.sparklines.length > 0, xml => readValues(xml, styles, strings, date1904))

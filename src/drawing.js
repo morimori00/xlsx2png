@@ -2,7 +2,8 @@ import { drawEnd, endSize, readEnd } from './arrowheads.js'
 import { drawChart } from './chart.js'
 import { shapeColor, themeColors } from './color.js'
 import { shapeLineHeight } from './fonts.js'
-import { outline } from './outline.js'
+import { flatten, readFreeform } from './freeform.js'
+import { calculate, outline } from './outline.js'
 import { drawShadows, readShadows } from './shadow.js'
 import { cssFont, drawLines, UNITS } from './text.js'
 import { drawVertical, readTurn, turnBox, verticalLength } from './vertical.js'
@@ -96,13 +97,13 @@ function readShape(node, theme, groupFill) {
     const fill = readFill(props, theme, null, groupFill)
     return { ...common, kind: 'group', kids: placeKids(unwrap(node).filter(k => OBJECTS.includes(k.name)).flatMap(k => readShape(k, theme, fill) ?? []), common) }
   }
-  const style = kid(node, 'style'), geometry = kid(props, 'prstGeom'), kind = geometry?.attrs.prst ?? 'rect'
+  const style = kid(node, 'style'), geometry = kid(props, 'prstGeom'), freeform = readFreeform(kid(props, 'custGeom')), kind = geometry?.attrs.prst ?? 'rect'
   const styled = name => { const ref = kid(style, name); return number(ref?.attrs.idx, 0) > 0 ? shapeColor(ref, theme.colors) : null }
   const ln = kid(props, 'ln')
   const blip = kid(node, 'blipFill'), crop = kid(blip, 'srcRect')?.attrs ?? {}
   const body = kid(node, 'txBody'), box = kid(body, 'bodyPr')?.attrs ?? {}, fontRef = kid(style, 'fontRef')
   return {
-    ...common, kind: node.name === 'cxnSp' || /^line$|Connector\d$/.test(kind) ? 'line' : kind, preset: kind,
+    ...common, freeform, kind: freeform ? 'freeform' : node.name === 'cxnSp' || /^line$|Connector\d$/.test(kind) ? 'line' : kind, preset: kind,
     adjust: Object.fromEntries(kids(kid(geometry, 'avLst'), 'gd').map(({ attrs }) => [attrs.name, number(/^val (-?\d+)$/.exec(attrs.fmla)?.[1])])),
     picture: kid(blip, 'blip')?.attrs.embed, crop: ['l', 't', 'r', 'b'].map(k => clamp(number(crop[k], 0) / 100000, 0, 1)),
     radius: clamp(number(/^val (\d+)$/.exec(kid(kid(geometry, 'avLst'), 'gd')?.attrs.fmla)?.[1], 16667) / 100000, 0, 0.5),
@@ -201,11 +202,11 @@ export function drawShape(ctx, s, x, y, w, h) {
   else if (s.kind === 'chart') { if (s.model) drawChart(ctx, s.model, w, h) }
   else if (s.kind === 'line') drawConnector(ctx, s, w, h)
   else {
-    // ponytail: an outline of its own (custGeom, freehand) becomes its bounding box
     const radius = s.kind === 'roundRect' ? Math.min(w, h) * s.radius : 0
-    const { box, paths } = outline(s.kind, s.adjust, w, h) ?? {
+    const { box, paths } = (s.freeform ? calculate(s.freeform, w, h, 9525) : outline(s.kind, s.adjust, w, h)) ?? {
       paths: [{ stroke: true, trace: () => s.kind === 'ellipse' ? ctx.ellipse(w / 2, h / 2, w / 2, h / 2, 0, 0, 2 * Math.PI) : ctx.roundRect(0, 0, w, h, radius) }]
     }
+    const rule = s.freeform ? 'evenodd' : 'nonzero' // parts of a freeform path that overlap are holes, whichever way they turn
     const flip = () => { ctx.translate(s.flipH ? w : 0, s.flipV ? h : 0); ctx.scale(s.flipH ? -1 : 1, s.flipV ? -1 : 1) }
     const trace = paths => {
       if (box) { ctx.save(); flip() }
@@ -217,26 +218,35 @@ export function drawShape(ctx, s, x, y, w, h) {
     for (const p of s.fill ? filled : []) {
       trace([p])
       ctx.fillStyle = s.fill
-      ctx.fill()
-      if (SHADE[p.fill]) { ctx.fillStyle = SHADE[p.fill]; ctx.fill() }
+      ctx.fill(rule)
+      if (SHADE[p.fill]) { ctx.fillStyle = SHADE[p.fill]; ctx.fill(rule) }
     }
     if (s.image) {
       const [l, t, r, b] = s.crop, { width, height } = s.image
       ctx.save()
       trace(filled)
-      ctx.clip()
+      ctx.clip(rule)
       flip()
       if (l + r < 1 && t + b < 1) ctx.drawImage(s.image, l * width, t * height, (1 - l - r) * width, (1 - t - b) * height, 0, 0, w, h)
       ctx.restore()
     }
     drawShadows(ctx, s, w, h, true)
-    for (const p of paths) if (p.stroke) { trace([p]); stroke(ctx, s) }
+    for (const p of paths) {
+      if (!p.stroke || !s.line) continue
+      const lines = s.freeform && (s.head || s.tail) ? flatten(p.trace) : []
+      if (lines.every(l => l.closed)) { trace([p]); stroke(ctx, s); continue }
+      ctx.save()
+      flip()
+      for (const points of lines) drawLine(ctx, points.closed ? { ...s, head: false, tail: false } : s, points)
+      ctx.restore()
+    }
     if (s.text.length) {
       const [l, t, r, b] = box ?? [0, 0, w, h]
       ctx.translate(s.flipH ? w - r : l, s.flipV ? h - b : t)
       // Excel turns the text of a vertically flipped shape upside down, and leaves it alone in a horizontally flipped one.
       if (s.flipV && !s.turn?.level) { ctx.translate(r - l, b - t); ctx.scale(-1, -1) }
-      drawTextBox(ctx, s, r - l, b - t, box ? [0, 0] : s.kind === 'ellipse' ? [w * 0.1464, h * 0.1464] : [radius * 0.2929, radius * 0.2929])
+      // Text in a rectangle without a width, which some freeform shapes have, runs out of it.
+      drawTextBox(ctx, box && r <= l ? { ...s, wrap: false, inset: [0, 0, 0, 0] } : s, r - l, b - t, box ? [0, 0] : s.kind === 'ellipse' ? [w * 0.1464, h * 0.1464] : [radius * 0.2929, radius * 0.2929])
     }
   }
   ctx.restore()
@@ -264,8 +274,11 @@ function course({ preset, adjust, flipH, flipV }, w, h) {
   return points
 }
 
-function drawConnector(ctx, s, w, h) {
-  const { line, lineWidth, head, tail } = s, points = course(s, w, h)
+const drawConnector = (ctx, s, w, h) => drawLine(ctx, s, course(s, w, h))
+
+/** Draws a line through points, with its arrowheads. */
+function drawLine(ctx, s, points) {
+  const { line, lineWidth, head, tail } = s
   if (!line || !lineWidth || points.length < 2) return
   const apart = ([x, y], [x2, y2]) => Math.hypot(x2 - x, y2 - y)
   /** An end at the first point of `path`: its angle, where the line stops, and how many points that leaves out. */
