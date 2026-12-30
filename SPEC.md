@@ -85,8 +85,8 @@ including the Japanese ids 27-36 and 50-58. An unsupported code falls back to Ge
 - Borders: hair/thin 1px, medium 2px, thick 3px, double, dashed and dotted variants. Diagonal ones cross the whole merge.
 - Append sensible CJK-capable fallbacks to the font family; quote and escape the font name.
 
-- Shapes are drawn last: rect, roundRect, ellipse, the presets in `src/outline.js`, straight lines with triangle arrowheads, and their text (runs,
-  wrapping, insets, alignment). Other outlines become their bounding box, bent connectors a straight line. Colours
+- Shapes are drawn last: rect, roundRect, ellipse, the other preset shapes, straight lines with triangle arrowheads, and their text (runs,
+  wrapping, insets, alignment). Freeform ones become their bounding box, bent connectors a straight line. Colours
   and line widths fall back to the shape style and the theme. Members of a group are placed as fractions of its box.
 
 - Pictures (PNG, JPEG, GIF; cropped and flipped as stored) are drawn like shapes. Over 100 Mpx, broken or in another
@@ -103,8 +103,9 @@ including the Japanese ids 27-36 and 50-58. An unsupported code falls back to Ge
 ## `src/drawing.js`, `src/chart.js`
 
 - `readDrawing(root, theme)` -> shapes, pictures, groups (`kids`, each with `box` fractions) and chart frames.
-- `outline(shape, w, h)` in `src/outline.js` -> `[corners, text box]` as fractions of the size, flips included. Triangles, block arrows,
-  flowchart symbols, ... with the formulas and adjustments of `presetShapeDefinitions.xml` (ECMA-376 Part 1).
+- `outline(kind, adjust, w, h)` in `src/outline.js` -> `{ box, paths }` of a preset shape, or null. It calculates the guides of
+  `src/presets.js`, the data of `presetShapeDefinitions.xml` (ECMA-376 Part 1) in a compact form. Rectangles, rounded
+  rectangles and ellipses are drawn directly.
 - `readChart(root, theme, lookup, warn)` -> model, `drawChart(ctx, model, w, h)`. Cached values are used; without a cache
   `lookup` reads the cells. Elements left out mean "off" in files of Excel 2007 and "on" in later ones.
 - Axis limits follow Excel's rules: from zero unless the data spans less than 1/6 of its maximum, 5% headroom, steps

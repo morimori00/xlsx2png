@@ -76,7 +76,6 @@ export function readText(body, theme, base, align = 'left') {
 }
 
 const unwrap = node => node.kids.flatMap(k => k.name === 'AlternateContent' ? kid(k, 'Choice')?.kids ?? [] : [k])
-const SAME = { flowChartConnector: 'ellipse', flowChartAlternateProcess: 'roundRect' }
 const OBJECTS = ['sp', 'cxnSp', 'pic', 'graphicFrame', 'grpSp']
 const isHidden = node => node.kids.some(k => /^nv/.test(k.name) && isOn(kid(k, 'cNvPr')?.attrs.hidden))
 
@@ -98,7 +97,7 @@ function readShape(node, theme, groupFill) {
   const blip = kid(node, 'blipFill'), crop = kid(blip, 'srcRect')?.attrs ?? {}
   const body = kid(node, 'txBody'), box = kid(body, 'bodyPr')?.attrs ?? {}, fontRef = kid(style, 'fontRef')
   return {
-    ...common, kind: node.name === 'cxnSp' || /^line$|Connector\d$/.test(kind) ? 'line' : SAME[kind] ?? kind,
+    ...common, kind: node.name === 'cxnSp' || /^line$|Connector\d$/.test(kind) ? 'line' : kind,
     adjust: Object.fromEntries(kids(kid(geometry, 'avLst'), 'gd').map(({ attrs }) => [attrs.name, number(/^val (-?\d+)$/.exec(attrs.fmla)?.[1])])),
     picture: kid(blip, 'blip')?.attrs.embed, crop: ['l', 't', 'r', 'b'].map(k => clamp(number(crop[k], 0) / 100000, 0, 1)),
     radius: clamp(number(/^val (\d+)$/.exec(kid(kid(geometry, 'avLst'), 'gd')?.attrs.fmla)?.[1], 16667) / 100000, 0, 0.5),
@@ -169,6 +168,9 @@ export const allShapes = shapes => shapes.flatMap(s => [s, ...allShapes(s.kids ?
 // Dash lengths of DrawingML presets, in line widths.
 const DASH = { sysDot: [1, 1], sysDash: [3, 1], dot: [1, 3], dash: [4, 3], lgDash: [8, 3], dashDot: [4, 3, 1, 3], sysDashDot: [3, 1, 1, 1], lgDashDot: [8, 3, 1, 3], lgDashDotDot: [8, 3, 1, 3, 1, 3], sysDashDotDot: [3, 1, 1, 1, 1, 1] }
 
+// Parts of a shape in a darker or lighter colour. ECMA-376 does not say by how much.
+const SHADE = { darken: '#00000066', darkenLess: '#00000033', lighten: '#ffffff66', lightenLess: '#ffffff33' }
+
 /** Strokes the current path; nothing without a colour or width. */
 export function stroke(ctx, { line, lineWidth, dash }) {
   if (!line || !lineWidth) return
@@ -190,28 +192,39 @@ export function drawShape(ctx, s, x, y, w, h) {
   else if (s.kind === 'chart') { if (s.model) drawChart(ctx, s.model, w, h) }
   else if (s.kind === 'line') drawConnector(ctx, s, w, h)
   else {
-    // ponytail: rectangles, rounded rectangles, ellipses and what outline() knows; any other outline becomes its bounding box
-    const radius = s.kind === 'roundRect' ? Math.min(w, h) * s.radius : 0, [corners, textBox] = outline(s, w, h) ?? []
-    ctx.beginPath()
-    if (s.kind === 'ellipse') ctx.ellipse(w / 2, h / 2, w / 2, h / 2, 0, 0, 2 * Math.PI)
-    else if (corners) {
-      for (const [x, y] of corners) ctx.lineTo(x * w, y * h)
-      ctx.closePath()
-    } else ctx.roundRect(0, 0, w, h, radius)
-    if (s.fill) { ctx.fillStyle = s.fill; ctx.fill() }
+    // ponytail: an outline of its own (custGeom, freehand) becomes its bounding box
+    const radius = s.kind === 'roundRect' ? Math.min(w, h) * s.radius : 0
+    const { box, paths } = outline(s.kind, s.adjust, w, h) ?? {
+      paths: [{ stroke: true, trace: () => s.kind === 'ellipse' ? ctx.ellipse(w / 2, h / 2, w / 2, h / 2, 0, 0, 2 * Math.PI) : ctx.roundRect(0, 0, w, h, radius) }]
+    }
+    const flip = () => { ctx.translate(s.flipH ? w : 0, s.flipV ? h : 0); ctx.scale(s.flipH ? -1 : 1, s.flipV ? -1 : 1) }
+    const trace = paths => {
+      if (box) { ctx.save(); flip() }
+      ctx.beginPath()
+      for (const p of paths) p.trace(ctx)
+      if (box) ctx.restore()
+    }
+    const filled = paths.filter(p => p.fill !== 'none')
+    for (const p of s.fill ? filled : []) {
+      trace([p])
+      ctx.fillStyle = s.fill
+      ctx.fill()
+      if (SHADE[p.fill]) { ctx.fillStyle = SHADE[p.fill]; ctx.fill() }
+    }
     if (s.image) {
       const [l, t, r, b] = s.crop, { width, height } = s.image
       ctx.save()
+      trace(filled)
       ctx.clip()
-      ctx.translate(s.flipH ? w : 0, s.flipV ? h : 0)
-      ctx.scale(s.flipH ? -1 : 1, s.flipV ? -1 : 1)
+      flip()
       if (l + r < 1 && t + b < 1) ctx.drawImage(s.image, l * width, t * height, (1 - l - r) * width, (1 - t - b) * height, 0, 0, w, h)
       ctx.restore()
     }
-    stroke(ctx, s)
-    if (s.text.length && textBox) {
-      ctx.translate(textBox[0] * w, textBox[1] * h)
-      drawTextBox(ctx, s, (textBox[2] - textBox[0]) * w, (textBox[3] - textBox[1]) * h)
+    for (const p of paths) if (p.stroke) { trace([p]); stroke(ctx, s) }
+    if (s.text.length && box) {
+      const [l, t, r, b] = box
+      ctx.translate(s.flipH ? w - r : l, s.flipV ? h - b : t)
+      drawTextBox(ctx, s, r - l, b - t)
     } else if (s.text.length) drawTextBox(ctx, s, w, h, s.kind === 'ellipse' ? [w * 0.1464, h * 0.1464] : [radius * 0.2929, radius * 0.2929])
   }
   ctx.restore()

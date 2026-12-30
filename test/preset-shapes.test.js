@@ -83,7 +83,7 @@ test('bad adjustments and sizes do no harm; unknown shapes stay rectangles', () 
     for (const value of [-1e9, '9'.repeat(400), 'x']) draw(kind, { adjust: { adj: value, adj1: value, adj2: value } })
     for (const [w, h] of [[0, 50], [50, 0], [0, 0]]) draw(kind, { w, h })
   }
-  for (const kind of ['constructor', '__proto__', 'cloud']) check(kind, [[0.02, 0.02], [0.98, 0.98]], [])
+  for (const kind of ['constructor', '__proto__', 'madeUp']) check(kind, [[0.02, 0.02], [0.98, 0.98]], [])
 })
 
 test('reads the shapes of a workbook', async () => {
