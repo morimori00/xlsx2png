@@ -1,7 +1,7 @@
 import { drawBar, drawIcon } from './conditional.js'
 import { drawShape } from './drawing.js'
 import { lineHeight } from './fonts.js'
-import { cssFont, drawLines, px, wrap } from './text.js'
+import { cssFont, drawLines, isAccounting, px, underlineRoom, wrap } from './text.js'
 
 const MAX_SIDE = 16384, MAX_AREA = 268435456
 // ponytail: text running past the last column gets at most this many extra columns; raise it if long titles are cut
@@ -81,7 +81,7 @@ export function renderSheet(sheet, createCanvas, scale) {
       measure.font = cssFont(font)
       lines = wrap(measure, text, cols[c] - 2 * PAD - align.indent * 9).length
     }
-    rows[r] = Math.min(546, Math.max(rows[r], lines * lineHeight(font)))
+    rows[r] = Math.min(546, Math.max(rows[r], lines * (lineHeight(font) + underlineRoom(font))))
   }
   const [width, height] = checkSize()
   const Y = [0]
@@ -188,6 +188,8 @@ function layoutText(ctx, box, { X, cols, cellAt, mergeAt, blocked, covered }) {
     : { center: 'center', centerContinuous: 'center', distributed: 'center', right: 'right' }[align.h] ?? 'left'
   const indent = align.indent * 9 * (h === 'center' ? 0 : 1)
   const inner = Math.max(1, box.w - 2 * PAD - indent)
+  // An accounting underline is as wide as the cell, but under a number only as wide as its text, unless that fills the cell.
+  if (isAccounting(font) && (type !== 'n' || box.filled)) box = { ...box, span: [box.x + PAD + (h === 'left' ? indent : 0), inner] }
   let lines, left = box.x, right = box.x + box.w
   // General numbers are rounded to the column instead, as without shrinking.
   if (align.shrink && box.value === undefined) {
@@ -209,8 +211,8 @@ function layoutText(ctx, box, { X, cols, cellAt, mergeAt, blocked, covered }) {
   return { ...box, lines, h, boxH: box.h, indent, inner, left, right }
 }
 
-function drawText(ctx, { x, y, w, boxH, h, lines, indent, inner, left, right, type, turn, style: { font, align } }) {
-  const line = lineHeight(font), total = lines.length * line
+function drawText(ctx, { x, y, w, boxH, h, lines, indent, inner, left, right, type, turn, span, style: { font, align } }) {
+  const room = underlineRoom(font), line = lineHeight(font) + room, total = lines.length * line
   ctx.save()
   if (turn) { ctx.translate(turn[0], turn[1]); ctx.rotate(turn[2]) }
   ctx.beginPath()
@@ -224,11 +226,12 @@ function drawText(ctx, { x, y, w, boxH, h, lines, indent, inner, left, right, ty
   let ty = align.v === 'top' ? y + 1 : align.v === 'bottom' ? y + boxH - total : y + (boxH - total) / 2
   if (total > boxH && lines.length > 1) ty = y + 1 // keep the first line readable when the row is too low
   for (const text of lines) {
-    const base = ty + (line - ascent - descent) / 2 + ascent
+    const base = ty + (line - room - ascent - descent) / 2 + ascent
     if (type === 'n') ctx.fillText(text, tx, base, inner)
     else ctx.fillText(text, tx, base)
     const full = ctx.measureText(text).width, tw = type === 'n' ? Math.min(inner, full) : full
-    drawLines(ctx, font, h === 'left' ? tx : h === 'right' ? tx - tw : tx - tw / 2, base, tw)
+    const start = h === 'left' ? tx : h === 'right' ? tx - tw : tx - tw / 2, from = Math.min(start, span?.[0] ?? start)
+    drawLines(ctx, font, start, base, tw, span && text ? [from, Math.max(start + tw, span[0] + span[1]) - from] : undefined)
     ty += line
   }
   ctx.restore()

@@ -99,6 +99,9 @@ export function formatColor(value, code) {
   return name ? COLORS.indexOf(name.toLowerCase()) + 1 : n <= 56 ? +n : 0
 }
 
+/** Whether the format code of a number repeats a character to fill the cell, as "$* 0" does. */
+export const fillsCell = (value, code) => /\*[\s\S]/.test(pick(value, splitSections(code))[0].replace(/"[^"]*"?|[\\_][\s\S]|\[[^\]]*\]/g, ''))
+
 /** Formats a cell value with an Excel number format code. Never throws; unsupported codes fall back to General. */
 export function formatValue(value, code, date1904 = false) {
   const sections = splitSections(code || 'General')

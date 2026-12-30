@@ -42,9 +42,20 @@ export function wrap(ctx, text, width) {
   return lines
 }
 
-/** Underline and strikethrough. */
-export function drawLines(ctx, font, x, base, width) {
+/** Whether the underline of a font is one of the two for accounting: below the descenders, and across the cell for text. */
+export const isAccounting = font => /Accounting$/.test(font.underline)
+/** Extra height of a line of text, which makes room for an accounting underline. */
+export const underlineRoom = font => isAccounting(font) ? Math.round(px(font) * 0.2) : 0
+
+/** Underline and strikethrough; `span`: x and width of the underline where it is not as wide as the text. */
+export function drawLines(ctx, font, x, base, width, span = [x, width]) {
   const size = px(font), thick = Math.max(1, size / 15)
-  if (font.underline) ctx.fillRect(x, base + size * 0.1, width, thick)
+  if (font.underline === true) ctx.fillRect(x, base + size * 0.1, width, thick)
+  else if (font.underline) {
+    // On whole pixels, so that the gap of a double line stays visible.
+    const line = Math.round(thick), y = Math.round(base + size * (isAccounting(font) ? 0.28 : 0.1))
+    ctx.fillRect(span[0], y, span[1], line)
+    if (font.underline.startsWith('double')) ctx.fillRect(span[0], y + 2 * line, span[1], line)
+  }
   if (font.strike) ctx.fillRect(x, base - size * 0.32, width, thick)
 }
