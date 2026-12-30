@@ -47,7 +47,7 @@ Every picture below is the unedited output of xlsx2png for the workbook linked n
 
 ### Charts
 
-Column, bar, line, area, pie, doughnut, scatter, bubble, radar and stock charts; stacked and 100% variants; a second axis; data labels, legends, linear trendlines, date and logarithmic axes. [charts.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/charts.xlsx)
+Column, bar, line, area, pie, doughnut, scatter, bubble, radar and stock charts; stacked and 100% variants; waterfall, histogram, Pareto, funnel, treemap, sunburst, box and surface charts; pie of pie and bar of pie; 3-D charts; a second axis; data labels, data tables, legends, error bars, every type of trendline, date, logarithmic and multi-level axes. [charts.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/charts.xlsx)
 
 ![Twelve kinds of charts](https://raw.githubusercontent.com/morimori00/xlsx2png/main/docs/samples/charts.png)
 
@@ -63,19 +63,19 @@ Formulas can look at other cells and other sheets. In this schedule the bars, th
 
 ### Tables
 
-All 60 built-in table styles and custom ones, with header and total rows, banded rows and columns, and highlighted first and last columns. [tables.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/tables.xlsx)
+All 60 built-in table styles and custom ones, with header and total rows, banded rows and columns, and highlighted first and last columns. Pivot table styles, filter buttons and slicers. [tables.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/tables.xlsx)
 
 ![Six tables in different styles](https://raw.githubusercontent.com/morimori00/xlsx2png/main/docs/samples/tables.png)
 
 ### Shapes, groups and pictures
 
-All preset shapes of Excel (rectangles, block arrows, flowchart symbols, stars, callouts, ...), lines, arrows and text boxes with their fills, outlines and dashes; groups, also nested, turned, flipped and scaled; PNG, JPEG and GIF pictures. Text in shapes breaks into lines where Excel breaks it, Japanese punctuation rules included. [shapes.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/shapes.xlsx)
+All preset and freeform shapes of Excel (rectangles, block arrows, flowchart symbols, stars, callouts, ...), lines, connectors, arrows and text boxes with their fills, gradients, outlines, dashes and shadows; SmartArt and form controls; groups, also nested, turned, flipped and scaled; PNG, JPEG, GIF, EMF and WMF pictures. Text in shapes breaks into lines where Excel breaks it, Japanese punctuation rules included. [shapes.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/shapes.xlsx)
 
 ![Shapes, grouped shapes and pictures](https://raw.githubusercontent.com/morimori00/xlsx2png/main/docs/samples/shapes.png)
 
 ### Cells
 
-Number and date formats, fonts, fills, borders (diagonal ones too), alignment, indents, vertical text (turned by 90° or stacked), merged cells, wrapping, shrink to fit, column widths and row heights, hidden rows and columns, gridlines, theme colours. [cells.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/cells.xlsx)
+Number and date formats, fonts, fills, borders (diagonal ones too), alignment, indents, text at any angle or stacked, several fonts in one cell, right-to-left sheets, sparklines, notes and comments, background pictures, merged cells, wrapping, shrink to fit, column widths and row heights, hidden rows and columns, gridlines, theme colours. [cells.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/cells.xlsx)
 
 ![Number formats, fonts, borders, fills and merged cells](https://raw.githubusercontent.com/morimori00/xlsx2png/main/docs/samples/cells.png)
 
@@ -87,8 +87,9 @@ Japanese fonts, era dates (令和), weekdays, ▲ for negative numbers, and line
 
 ## Limits
 
-- Not drawn: waterfall, treemap and the other chart types added in Excel 2016, surface charts, error bars, chart data tables, non-linear trendlines, EMF/WMF pictures, pivot table styles, filter buttons, shadows, cell text at angles other than 90° (it is drawn level). A cell with several text styles is drawn in one style.
-- Simplified: 3-D charts are flat, pie-of-pie is a plain pie, freeform shapes become their bounding rectangle, curved connectors are straight.
+- Not drawn: map charts, the data tables of 3-D charts, SmartArt without a stored drawing.
+- Simplified: spreading out the lines of justified text with several fonts, stacked text with several fonts, EMF/WMF pictures with packed bitmaps or glyph numbers.
+- The newer features were compared with Excel for Mac 16.94, not with Excel on Windows. EMF/WMF pictures were not compared with Excel.
 - Formulas are not recalculated. Cells show the result stored in the file, and are empty without one.
 - Conditional formats know about 110 functions. `TODAY()` is the day you render.
 - Chart types and conditions that cannot be handled are skipped with a `console.warn('xlsx2png: ...')`.
