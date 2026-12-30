@@ -1,5 +1,6 @@
 import { drawEnd, endSize, readEnd } from './arrowheads.js'
 import { drawChart } from './chart.js'
+import { drawChartShapes } from './chartshapes.js'
 import { shapeColor, themeColors } from './color.js'
 import { drawControl } from './controls.js'
 import { fillShape, readPaint, readStyleFill } from './fill.js'
@@ -99,7 +100,7 @@ export function readText(body, theme, base, align = 'left') {
   return paragraphs.some(p => p.runs.some(r => r.text)) ? paragraphs : []
 }
 
-const unwrap = node => node.kids.flatMap(k => k.name === 'AlternateContent' ? kid(k, 'Choice')?.kids ?? [] : [k])
+export const unwrap = node => node.kids.flatMap(k => k.name === 'AlternateContent' ? kid(k, 'Choice')?.kids ?? [] : [k])
 const OBJECTS = ['sp', 'cxnSp', 'pic', 'graphicFrame', 'grpSp']
 const isHidden = node => node.kids.some(k => /^nv/.test(k.name) && isOn(kid(k, 'cNvPr')?.attrs.hidden))
 
@@ -230,7 +231,10 @@ export function drawShape(ctx, s, x, y, w, h, group) {
     for (const k of s.kids) drawShape(ctx, k, k.box[0] * w, k.box[1] * h, k.box[2] * w, k.box[3] * h, group)
     drawShadows(ctx, s, w, h, true)
   }
-  else if (s.kind === 'chart') { if (s.model) (s.model.draw ?? drawChart)(ctx, s.model, w, h) }
+  else if (s.kind === 'chart') {
+    if (s.model) (s.model.draw ?? drawChart)(ctx, s.model, w, h)
+    if (s.model && s.kids) drawChartShapes(ctx, s.kids, w, h)
+  }
   else if (s.kind === 'slicer') { if (s.model) drawSlicer(ctx, s.model, w, h) }
   else if (s.kind === 'control') drawControl(ctx, s, w, h)
   else if (s.kind === 'line') drawConnector(ctx, s, w, h)
