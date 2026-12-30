@@ -1,0 +1,51 @@
+# Every day at 20:17 in Japan: if src/ has changed since the last release, makes the next patch version and publishes it.
+# Changes to the public API or to package.json, and versions other than a patch, are released by hand: npm version, git push --follow-tags.
+name: Release
+on:
+  schedule:
+    - cron: '17 11 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: write
+concurrency: release
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Is there something to release?
+        id: check
+        run: |
+          last=$(git describe --tags --abbrev=0 --match 'v*')
+          if git diff --quiet "$last" HEAD -- src; then
+            echo "::notice::src/ has not changed since $last."
+          elif ! git diff --quiet "$last" HEAD -- src/index.js src/index.d.ts package.json; then
+            echo "::error::The public API or package.json has changed since $last. Choose the version and release by hand."; exit 1
+          else
+            echo 'release=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Fonts for the tests, Japanese included
+        if: steps.check.outputs.release
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends fonts-crosextra-carlito fonts-liberation fonts-noto-cjk
+      - if: steps.check.outputs.release
+        run: npm ci && npm test
+      # A tag pushed with the token of a workflow does not start another one, so publish.yml is started by name.
+      # If only that last step fails: Actions > Publish > Run workflow, on the new tag.
+      - name: Tag the next patch version and publish it
+        if: steps.check.outputs.release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          tag=$(npm version patch)
+          git push --atomic origin HEAD:main "$tag"
+          gh workflow run publish.yml --ref "$tag"
