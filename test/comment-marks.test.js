@@ -72,11 +72,12 @@ test('a mark stays in a cell smaller than itself', async () => {
   assert.deepEqual([at(127, 2), at(127, 5)], [RED, WHITE])
 })
 
-test('a visible note is drawn as a box with an arrow to its cell', async () => {
+test('a visible note is drawn as a box with a line to its cell, without an arrowhead', async () => {
   const { at, canvas } = await draw(book({ comments: comment('A2', '<t> </t>'), vml: shape(BOX + NOTE + '<x:Visible/>') }))
   assert.deepEqual([at(79, 40), at(207, 40), at(140, 10), at(140, 89)], [BLACK, BLACK, BLACK, BLACK])
   assert.deepEqual([at(80, 11), at(206, 88), at(209, 91)], [YELLOW, YELLOW, WHITE])
-  assert.ok(at(66, 20).every(v => v < 100), 'the arrow head')
+  assert.ok([14, 15, 16].some(y => at(72, y).every(v => v < 160)), 'the line from the corner of the cell to that of the box')
+  assert.deepEqual([at(66, 22), at(69, 22)], [WHITE, WHITE], 'no arrowhead')
   assert.deepEqual([canvas.width, canvas.height], [4 * 64 + 3, 100 + 3], 'the image has room for it')
 })
 
