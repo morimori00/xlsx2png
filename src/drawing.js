@@ -2,6 +2,7 @@ import { drawChart } from './chart.js'
 import { shapeColor, themeColors } from './color.js'
 import { shapeLineHeight } from './fonts.js'
 import { outline } from './outline.js'
+import { drawShadows, readShadows } from './shadow.js'
 import { cssFont, drawLines, UNITS } from './text.js'
 import { isOn, kid, kids, number } from './xml.js'
 
@@ -15,6 +16,7 @@ export function readTheme(root) {
   const colors = themeColors(root), elements = kid(root, 'themeElements'), fonts = new Set()
   return {
     colors, fonts, lines: kids(kid(kid(elements, 'fmtScheme'), 'lnStyleLst'), 'ln').map(ln => emu(ln.attrs.w, 9525)),
+    effects: kids(kid(kid(elements, 'fmtScheme'), 'effectStyleLst'), 'effectStyle'),
     /** Font for "+mn-ea"-style names; `script` is 'lt' or 'ea'. */
     font(name, script) {
       if (name[0] === '+') {
@@ -82,7 +84,8 @@ const isHidden = node => node.kids.some(k => /^nv/.test(k.name) && isOn(kid(k, '
 function readShape(node, theme, groupFill) {
   if (isHidden(node)) return null
   const props = kid(node, node.name === 'grpSp' ? 'grpSpPr' : 'spPr'), xfrm = kid(props, 'xfrm') ?? kid(node, 'xfrm')
-  const common = { flipH: isOn(xfrm?.attrs.flipH), flipV: isOn(xfrm?.attrs.flipV), rotation: number(xfrm?.attrs.rot, 0) / 60000, xfrm }
+  const shadows = readShadows(props, kid(kid(node, 'style'), 'effectRef'), theme)
+  const common = { shadows, flipH: isOn(xfrm?.attrs.flipH), flipV: isOn(xfrm?.attrs.flipV), rotation: number(xfrm?.attrs.rot, 0) / 60000, xfrm }
   if (node.name === 'graphicFrame') {
     const data = kid(kid(node, 'graphic'), 'graphicData'), chart = kid(data, 'chart')
     return chart && { ...common, kind: 'chart', chart: chart.attrs.id, uri: data.attrs.uri }
@@ -188,7 +191,11 @@ export function drawShape(ctx, s, x, y, w, h) {
   ctx.translate(x + w / 2, y + h / 2)
   ctx.rotate(s.rotation * Math.PI / 180)
   ctx.translate(-w / 2, -h / 2)
-  if (s.kind === 'group') for (const k of s.kids) drawShape(ctx, k, k.box[0] * w, k.box[1] * h, k.box[2] * w, k.box[3] * h)
+  drawShadows(ctx, s, w, h, false)
+  if (s.kind === 'group') {
+    for (const k of s.kids) drawShape(ctx, k, k.box[0] * w, k.box[1] * h, k.box[2] * w, k.box[3] * h)
+    drawShadows(ctx, s, w, h, true)
+  }
   else if (s.kind === 'chart') { if (s.model) drawChart(ctx, s.model, w, h) }
   else if (s.kind === 'line') drawConnector(ctx, s, w, h)
   else {
@@ -221,6 +228,7 @@ export function drawShape(ctx, s, x, y, w, h) {
       ctx.restore()
     }
     for (const p of paths) if (p.stroke) { trace([p]); stroke(ctx, s) }
+    drawShadows(ctx, s, w, h, true)
     if (s.text.length && box) {
       const [l, t, r, b] = box
       ctx.translate(s.flipH ? w - r : l, s.flipV ? h - b : t)
