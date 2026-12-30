@@ -12,18 +12,18 @@ const ser = (i, name, color, cats, vals) => `<ser><idx val="${i}"/><order val="$
 const flags = (rows, columns, outline, keys) => `<dTable><showHorzBorder val="${rows}"/><showVertBorder val="${columns}"/><showOutline val="${outline}"/><showKeys val="${keys}"/><spPr><ln w="19050"><solidFill><srgbClr val="00FF00"/></solidFill></ln></spPr></dTable>`
 const CATS = text(['Jan', 'Feb'])
 
-/** A 400 x 300 chart whose plot fills x 100..300, y 20..120: the texts drawn, with their positions, and the colours. */
-function draw({ type = 'barChart', dir = 'col', series = ser(0, 'North', 'FF0000', CATS, nums('val', [1, 2.5], '0.00')) + ser(1, 'South', '0000FF', CATS, nums('val', [3, null])), table = flags(1, 1, 1, 1), x = 'catAx', reverse = '', between = 'between', layout = true } = {}) {
+/** A 400 x 300 chart whose plot fills x 100..300, y 20..120: the texts drawn, with their middles, and the colours. */
+function draw({ type = 'barChart', dir = 'col', grouping = 'clustered', series = ser(0, 'North', 'FF0000', CATS, nums('val', [1, 2.5], '0.00')) + ser(1, 'South', '0000FF', CATS, nums('val', [3, null])), table = flags(1, 1, 1, 1), x = 'catAx', reverse = '', between = 'between', layout = true, blanks = 'zero' } = {}) {
   const off = '<delete val="0"/><spPr><ln><noFill/></ln></spPr>', warnings = [], texts = []
   const root = parseXml(`<chartSpace><spPr><noFill/><ln><noFill/></ln></spPr><chart><autoTitleDeleted val="1"/><plotArea><layout>${layout ? `<manualLayout><layoutTarget val="inner"/><x val="0.25"/><y val="${20 / 300}"/><w val="0.5"/><h val="${100 / 300}"/></manualLayout>` : ''}</layout>
-    <${type}><barDir val="${dir}"/><grouping val="clustered"/>${series}<axId val="1"/><axId val="2"/></${type}>
+    <${type}><barDir val="${dir}"/><grouping val="${grouping}"/>${series}<axId val="1"/><axId val="2"/></${type}>
     <${x}><axId val="1"/><scaling><orientation val="${reverse || 'minMax'}"/></scaling>${off}<axPos val="b"/><numFmt formatCode="General" sourceLinked="1"/><crossAx val="2"/></${x}>
-    <valAx><axId val="2"/>${off}<axPos val="l"/><tickLblPos val="none"/><crossAx val="1"/><crossBetween val="${between}"/></valAx>${table}</plotArea></chart></chartSpace>`)
+    <valAx><axId val="2"/>${off}<axPos val="l"/><tickLblPos val="none"/><crossAx val="1"/><crossBetween val="${between}"/></valAx>${table}</plotArea><dispBlanksAs val="${blanks}"/></chart></chartSpace>`)
   const model = readChart(root, readTheme(null), () => null, m => warnings.push(m)), ctx = createCanvas(400, 300).getContext('2d')
   ctx.fillStyle = '#ffffff'
   ctx.fillRect(0, 0, 400, 300)
   const fillText = ctx.fillText.bind(ctx)
-  ctx.fillText = (t, a, b) => { const { e, f } = ctx.getTransform(); texts.push([t, e, f]); fillText(t, a, b) }
+  ctx.fillText = (t, a, b) => { const { e, f } = ctx.getTransform(); texts.push([t, e + (ctx.textAlign === 'left' ? ctx.measureText(t).width / 2 : 0), f]); fillText(t, a, b) }
   drawChart(ctx, model, 400, 300)
   const { data } = ctx.getImageData(0, 0, 400, 300)
   /** Is there a pixel of (nearly) this colour in the box? */
@@ -77,12 +77,19 @@ test('below bars the axis keeps its labels, and the table is as wide as the char
   assert.ok(at('North')[0][0] < 40 && at('2.50')[0][0] > 300)
 })
 
-test('a date axis keeps its labels; the table sorts the dates, not the values', () => {
+test('a date axis keeps its labels; the table has its points in the order of the dates, as in Excel', () => {
   const { at } = draw({ type: 'lineChart', x: 'dateAx', series: ser(0, 'A', 'FF0000', nums('cat', [45003, 45001, 45002], '0'), nums('val', [30, 10, 20])) })
   assert.equal(at('45001').length, 2)
   const [first, second, third] = ['45001', '45002', '45003'].map(t => at(t).sort((a, b) => b[1] - a[1])[0][0])
   assert.ok(first < second && second < third)
-  near(at('30').at(-1)[0], first); near(at('10').at(-1)[0], second)
+  near(at('10').at(-1)[0], first); near(at('20').at(-1)[0], second); near(at('30').at(-1)[0], third)
+})
+
+test('rows are in the order of the bars; numbers stay on one line', () => {
+  const series = ser(0, 'A', 'FF0000', '', nums('val', [1234567, 2])) + ser(1, 'B', '00FF00', '', nums('val', [3, 4])), above = options => { const { at } = draw({ series, ...options }); return at('A')[0][1] < at('B')[0][1] }
+  assert.deepEqual([above({}), above({ dir: 'bar' }), above({ grouping: 'stacked' })], [true, false, false])
+  const { texts } = draw({ series: ser(0, 'A', 'FF0000', '', nums('val', Array.from({ length: 12 }, () => 1234567))) })
+  assert.ok(texts.some(([t]) => t === '1E+06'))
 })
 
 test('bad and huge input', () => {
@@ -95,4 +102,9 @@ test('bad and huge input', () => {
   assert.ok(wide.at('S0').length === 1 && wide.texts.length < 100)
   const long = draw({ series: ser(0, 'x'.repeat(1e5), 'FF0000', text(['y'.repeat(1e5)]), nums('val', [1])) })
   assert.ok(long.texts.length < 100)
+})
+
+test('an area ends at a gap, but not in a stack', () => {
+  const series = ser(0, 'A', 'FF0000', '', nums('val', [2, null, 2, 2])), red = options => draw({ type: 'areaChart', table: '<c/>', series, ...options }).has(RED, [130, 90, 170, 118])
+  assert.deepEqual([red({ blanks: 'gap' }), red({ blanks: 'zero' }), red({ blanks: 'gap', grouping: 'stacked' })], [false, true, true])
 })
