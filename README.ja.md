@@ -53,7 +53,7 @@ await writeFile('out.png', await sheetToPng(await readFile('book.xlsx'), { sheet
 
 ### 図形、グループ、画像
 
-Excel のすべての基本図形（四角形、ブロック矢印、フローチャート、星、吹き出しなど）、フリーフォーム、直線、コネクタ、矢印、テキストボックス、影、グラデーション、SmartArt、フォームのボタンやリスト。グループは入れ子、回転、反転、拡大縮小に対応します。画像はPNG、JPEG、GIFで、透過、明るさ、コントラスト、色の変更にも対応します。図形内の文字は、禁則処理も含めてExcelと同じ位置で折り返し、箇条書き、段落番号、字下げ、行間、文字間隔、自動縮小にも対応します。[shapes.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/shapes.xlsx)
+Excel のすべての基本図形（四角形、ブロック矢印、フローチャート、星、吹き出しなど）、フリーフォーム、直線、コネクタ、矢印、テキストボックス、影、グラデーション、SmartArt、フォームのボタンやリスト。グループは入れ子、回転、反転、拡大縮小に対応します。画像はPNG、JPEG、GIFで、透過、明るさ、コントラスト、色の変更、セル内の画像（「セルに配置」と`IMAGE`関数）にも対応します。図形内の文字は、禁則処理も含めてExcelと同じ位置で折り返し、箇条書き、段落番号、字下げ、行間、文字間隔、自動縮小にも対応します。[shapes.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/shapes.xlsx)
 
 ![図形、グループ、画像](https://raw.githubusercontent.com/morimori00/xlsx2png/main/docs/samples/shapes.png)
 

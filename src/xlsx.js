@@ -1,3 +1,4 @@
+import { readCellPictures } from './cellpictures.js'
 import { readCellFill } from './cellfill.js'
 import { readChart, uncached } from './chart.js'
 import { chartExFormulas, readChartEx } from './chartex.js'
@@ -189,7 +190,7 @@ const ACROSS = /^(fill|centerContinuous)$/
 // ponytail: a row formatted from end to end must not make the picture too wide
 const MAX_ACROSS = 100
 
-function readSheet(xml, { xfs, digitWidth, color, font }, strings, rich, date1904, shapes, tables, marks) {
+function readSheet(xml, { xfs, digitWidth, color, font }, strings, rich, date1904, shapes, tables, marks, pictures) {
   const cells = [], blockers = [], zeros = [], rowInfo = new Map(), blanks = new Map()
   let row = -1
   const root = parseXml(xml, 'row', node => {
@@ -203,14 +204,16 @@ function readSheet(xml, { xfs, digitWidth, color, font }, strings, rich, date190
       if (tint) style = { ...style, font: { ...style.font, color: '#' + PALETTE[tint + 7].toLowerCase() } }
       const cell = { r: row, c: col, ...value, style }
       if (col >= 16384) continue
+      const picture = cell.type === 'e' && pictures.get(c.attrs.vm)
+      if (picture) { cell.picture = picture; cell.text = '' }
       if (cell.type === 'n' && rawValue(c, strings, date1904) === 0) zeros.push([cell, code])
       // A number format that adds something to the text leaves no place for the runs.
       const at = c.attrs.t === 's' ? +kid(c, 'v')?.text : NaN
       const runs = rich.has(at) && cell.text === strings[at] ? rich.get(at) : c.attrs.t === 'inlineStr' && readRuns(kid(c, 'is'), cell.text, { color, font }, unescape)
       if (runs) cell.runs = runs
-      if (cell.text || style.fill || Object.values(style.border).some(Boolean)) cells.push(cell)
+      if (cell.text || picture || style.fill || Object.values(style.border).some(Boolean)) cells.push(cell)
       // A formula giving "" looks empty but still stops text overflowing from its neighbours.
-      if (!cell.text && kid(c, 'f')) blockers.push(cell)
+      if (!cell.text && (picture || kid(c, 'f'))) blockers.push(cell)
       if (ACROSS.test(style.align.h) && !kid(c, 'v') && !kid(c, 'is') && !kid(c, 'f')) blanks.set(row * 16384 + col, style.align.h)
     }
   })
@@ -445,7 +448,8 @@ export async function readWorkbook(data) {
       }))).flat()
       const tableRoots = await decorations('table', root => root), tables = tableRoots.flatMap(root => readTable(root, styles.tableStyle) ?? [])
       const pivots = await decorations('pivotTable', root => readPivot(root, styles.tableStyle))
-      const sheet = readSheet(sheetXml, styles, strings, rich, date1904, shapes, [...tables, ...pivots], marks), rules = readRules(sheet.root, styles.dxfs, styles.color, styles.readDxf)
+      const inCells = /\svm\s*=/.test(sheetXml) ? await readCellPictures(rels, { read, relations }).catch(() => { warn('the pictures in cells are damaged and were left out'); return new Map() }) : new Map()
+      const sheet = readSheet(sheetXml, styles, strings, rich, date1904, shapes, [...tables, ...pivots], marks, inCells), rules = readRules(sheet.root, styles.dxfs, styles.color, styles.readDxf)
       const background = related.find(r => r.type === 'image' && r.id === (kid(sheet.root, 'picture')?.attrs.id ?? ''))
       sheet.filters = [sheet.root, ...tableRoots].flatMap(root => readFilter(root, sheet.rows, sheet.cols))
       delete sheet.root
@@ -463,6 +467,13 @@ export async function readWorkbook(data) {
       }
       for (const [s, parts] of newer) s.model = readChartEx(parts, theme, ref => cellsOf(ref, book), warn)
       sheet.pictures = theme.pictures.filter(f => typeof f.picture !== 'string')
+      const sources = new Map() // the pictures in cells of this sheet by path
+      for (const { picture: found } of sheet.cells) {
+        if (!found || found.source) continue
+        if (!sources.has(found.path)) sources.set(found.path, { picture: await picture(found.path) })
+        found.source = sources.get(found.path)
+      }
+      sheet.pictures.push(...sources.values())
       if (background) sheet.pictures.push(sheet.background = { picture: await picture(background.path) })
       const slicers = every.filter(s => s.kind === 'slicer')
       if (slicers.length) {
