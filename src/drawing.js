@@ -4,6 +4,7 @@ import { shapeColor, themeColors } from './color.js'
 import { shapeLineHeight } from './fonts.js'
 import { outline } from './outline.js'
 import { cssFont, drawLines, UNITS } from './text.js'
+import { drawVertical, readTurn, turnBox, verticalLength } from './vertical.js'
 import { isOn, kid, kids, number } from './xml.js'
 
 export const emu = (value, fallback = 0) => number(value, fallback) / 9525
@@ -105,7 +106,7 @@ function readShape(node, theme, groupFill) {
     fill: readFill(props, theme, styled('fillRef'), groupFill), ...readLine(ln, theme, styled('lnRef'), theme.lines[number(kid(style, 'lnRef')?.attrs.idx, 0) - 1]),
     head: readEnd(kid(ln, 'headEnd')), tail: readEnd(kid(ln, 'tailEnd')),
     text: readText(body, theme, baseFont(theme, fontRef?.attrs.idx === 'major' ? 'mj' : 'mn', 18, shapeColor(fontRef, theme.colors) ?? '#000000')),
-    valign: { ctr: 'center', b: 'bottom' }[box.anchor] ?? 'top', wrap: box.wrap !== 'none', clip: box.vertOverflow === 'clip',
+    valign: { ctr: 'center', b: 'bottom' }[box.anchor] ?? 'top', wrap: box.wrap !== 'none', clip: box.vertOverflow === 'clip', turn: readTurn(box),
     inset: [emu(box.lIns, 91440), emu(box.tIns, 45720), emu(box.rIns, 91440), emu(box.bIns, 45720)]
   }
 }
@@ -226,7 +227,7 @@ export function drawShape(ctx, s, x, y, w, h) {
       const [l, t, r, b] = box ?? [0, 0, w, h]
       ctx.translate(s.flipH ? w - r : l, s.flipV ? h - b : t)
       // Excel turns the text of a vertically flipped shape upside down, and leaves it alone in a horizontally flipped one.
-      if (s.flipV) { ctx.translate(r - l, b - t); ctx.scale(-1, -1) }
+      if (s.flipV && !s.turn?.level) { ctx.translate(r - l, b - t); ctx.scale(-1, -1) }
       drawTextBox(ctx, s, r - l, b - t, box ? [0, 0] : s.kind === 'ellipse' ? [w * 0.1464, h * 0.1464] : [radius * 0.2929, radius * 0.2929])
     }
   }
@@ -288,13 +289,13 @@ function drawConnector(ctx, s, w, h) {
 }
 
 /** Width at a large size, scaled down: at small ones a canvas may round every letter to whole pixels, unlike Excel. */
-function textWidth(ctx, font, text) {
+function levelWidth(ctx, font, text) {
   ctx.font = cssFont({ ...font, size: font.size * 64 })
   return ctx.measureText(text).width / 64
 }
 
 /** Breaks paragraphs into lines: [{ align, width, height, font, parts: [{ font, text }] }]; width is without spaces at the end. */
-export function layoutText(ctx, text, inner, wrap = true) {
+export function layoutText(ctx, text, inner, wrap = true, textWidth = levelWidth) {
   const lines = []
   for (const { align, runs } of text) {
     let line, end
@@ -337,9 +338,11 @@ export function layoutText(ctx, text, inner, wrap = true) {
   return lines
 }
 
-export function drawTextBox(ctx, { text, inset, wrap, valign, clip }, w, h, [padX, padY] = [0, 0]) {
+export function drawTextBox(ctx, box, w, h, pad = [0, 0]) {
+  if (box.turn) { [box, w, h] = turnBox(ctx, box, w, h, pad); pad = [0, 0] }
+  const { text, inset, wrap, valign, clip, turn } = box, [padX, padY] = pad, upright = turn?.upright
   const left = inset[0] + padX, top = inset[1] + padY, inner = Math.max(1, w - left - inset[2] - padX)
-  const lines = layoutText(ctx, text, inner, wrap)
+  const lines = layoutText(ctx, text, inner, wrap, upright && ((ctx, font, text) => verticalLength(ctx, font, text, upright, levelWidth)))
   const total = lines.reduce((sum, l) => sum + l.height, 0), room = h - top - inset[3] - padY
   let y = top + (valign === 'center' ? (room - total) / 2 : valign === 'bottom' ? room - total : 0)
   if (clip) {
@@ -351,15 +354,17 @@ export function drawTextBox(ctx, { text, inset, wrap, valign, clip }, w, h, [pad
   for (const { align, parts, font, height } of lines) {
     ctx.font = cssFont(font)
     const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } = ctx.measureText('0')
-    const base = y + (height - ascent - descent) / 2 + ascent
+    const lineTop = turn?.ltr ? h - y - height : y, base = lineTop + (height - ascent - descent) / 2 + ascent
     // Aligned by the width it is drawn with, which can differ a little from the one lines are broken by.
-    const drawn = (part, text = part.text) => { ctx.font = cssFont(part.font); return ctx.measureText(text).width }
+    const level = (ctx, font, text) => { ctx.font = cssFont(font); return ctx.measureText(text).width }
+    const drawn = (part, text = part.text) => upright ? verticalLength(ctx, part.font, text, upright, level) : level(ctx, part.font, text)
     const width = parts.reduce((sum, p, i) => sum + drawn(p, i === parts.length - 1 ? p.text.trimEnd() : p.text), 0)
     let x = left + (align === 'center' ? (inner - width) / 2 : align === 'right' ? inner - width : 0)
     for (const part of parts) {
       const w = drawn(part)
       ctx.fillStyle = part.font.color
-      ctx.fillText(part.text, x, base)
+      if (upright) drawVertical(ctx, part.font, part.text, x, lineTop + height / 2, base, upright, level)
+      else ctx.fillText(part.text, x, base)
       drawLines(ctx, part.font, x, base, w)
       x += w
     }
