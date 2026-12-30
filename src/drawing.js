@@ -1,5 +1,6 @@
 import { drawChart } from './chart.js'
 import { shapeColor, themeColors } from './color.js'
+import { fillShape, readPaint, readStyleFill } from './fill.js'
 import { shapeLineHeight } from './fonts.js'
 import { outline } from './outline.js'
 import { cssFont, drawLines, UNITS } from './text.js'
@@ -10,11 +11,11 @@ const clamp = (n, low, high) => Math.min(high, Math.max(low, n))
 
 // ---- Reading ----
 
-/** What drawings take from the theme. `fonts` collects the names of the fonts used. */
+/** What drawings take from the theme. `fonts` collects the names of the fonts used, `pictures` the picture fills. */
 export function readTheme(root) {
   const colors = themeColors(root), elements = kid(root, 'themeElements'), fonts = new Set()
   return {
-    colors, fonts, lines: kids(kid(kid(elements, 'fmtScheme'), 'lnStyleLst'), 'ln').map(ln => emu(ln.attrs.w, 9525)),
+    colors, fonts, pictures: [], fills: ['fillStyleLst', 'bgFillStyleLst'].map(name => kid(kid(elements, 'fmtScheme'), name)?.kids ?? []), lines: kids(kid(kid(elements, 'fmtScheme'), 'lnStyleLst'), 'ln').map(ln => emu(ln.attrs.w, 9525)),
     /** Font for "+mn-ea"-style names; `script` is 'lt' or 'ea'. */
     font(name, script) {
       if (name[0] === '+') {
@@ -29,12 +30,12 @@ export function readTheme(root) {
 }
 
 /** Colour of the fill inside `parent`, null for none, `fallback` when it does not say. */
-export function readFill(parent, theme, fallback = null, group = null) {
+export function readFill(parent, theme, fallback = null, group = null, style) {
   if (kid(parent, 'noFill')) return null
   if (kid(parent, 'grpFill')) return group
   const own = kid(parent, 'solidFill') ?? kid(kid(kid(parent, 'gradFill'), 'gsLst'), 'gs')
   const pattern = kid(parent, 'pattFill')
-  return own ? shapeColor(own, theme.colors) : pattern ? shapeColor(kid(pattern, 'fgClr'), theme.colors) : fallback
+  return own ? shapeColor(own, theme.colors, style ?? undefined) : pattern ? shapeColor(kid(pattern, 'fgClr'), theme.colors) : fallback
 }
 
 /** { line, lineWidth, dash } of an <a:ln>. */
@@ -88,8 +89,9 @@ function readShape(node, theme, groupFill) {
     return chart && { ...common, kind: 'chart', chart: chart.attrs.id, uri: data.attrs.uri }
   }
   if (node.name === 'grpSp') {
-    const fill = readFill(props, theme, null, groupFill)
-    return { ...common, kind: 'group', kids: placeKids(unwrap(node).filter(k => OBJECTS.includes(k.name)).flatMap(k => readShape(k, theme, fill) ?? []), common) }
+    const fill = readPaint(props, theme, null, groupFill)
+    if (fill?.kind === 'gradient') fill.tile = null // Office ignores it here
+    return { ...common, kind: 'group', fill, kids: placeKids(unwrap(node).filter(k => OBJECTS.includes(k.name)).flatMap(k => readShape(k, theme, fill) ?? []), common) }
   }
   const style = kid(node, 'style'), geometry = kid(props, 'prstGeom'), kind = geometry?.attrs.prst ?? 'rect'
   const styled = name => { const ref = kid(style, name); return number(ref?.attrs.idx, 0) > 0 ? shapeColor(ref, theme.colors) : null }
@@ -101,7 +103,7 @@ function readShape(node, theme, groupFill) {
     adjust: Object.fromEntries(kids(kid(geometry, 'avLst'), 'gd').map(({ attrs }) => [attrs.name, number(/^val (-?\d+)$/.exec(attrs.fmla)?.[1])])),
     picture: kid(blip, 'blip')?.attrs.embed, crop: ['l', 't', 'r', 'b'].map(k => clamp(number(crop[k], 0) / 100000, 0, 1)),
     radius: clamp(number(/^val (\d+)$/.exec(kid(kid(geometry, 'avLst'), 'gd')?.attrs.fmla)?.[1], 16667) / 100000, 0, 0.5),
-    fill: readFill(props, theme, styled('fillRef'), groupFill), ...readLine(ln, theme, styled('lnRef'), theme.lines[number(kid(style, 'lnRef')?.attrs.idx, 0) - 1]),
+    fill: readPaint(props, theme, readStyleFill(kid(style, 'fillRef'), theme), groupFill), ...readLine(ln, theme, styled('lnRef'), theme.lines[number(kid(style, 'lnRef')?.attrs.idx, 0) - 1]),
     head: end('headEnd'), tail: end('tailEnd'),
     text: readText(body, theme, baseFont(theme, fontRef?.attrs.idx === 'major' ? 'mj' : 'mn', 18, shapeColor(fontRef, theme.colors) ?? '#000000')),
     valign: { ctr: 'center', b: 'bottom' }[box.anchor] ?? 'top', wrap: box.wrap !== 'none', clip: box.vertOverflow === 'clip',
@@ -181,21 +183,25 @@ export function stroke(ctx, { line, lineWidth, dash }) {
   ctx.setLineDash([])
 }
 
-export function drawShape(ctx, s, x, y, w, h) {
+/** `group`: the group around the shape whose fill it can have, with the transform of that group. */
+export function drawShape(ctx, s, x, y, w, h, group) {
   // The cell anchor of a shape turned by about 90 degrees holds the turned box; inside a group it is the unturned one.
   if (!s.box && Math.abs(Math.sin(s.rotation * Math.PI / 180)) > Math.SQRT1_2) [x, y, w, h] = [x + (w - h) / 2, y + (h - w) / 2, h, w]
   ctx.save()
   ctx.translate(x + w / 2, y + h / 2)
   ctx.rotate(s.rotation * Math.PI / 180)
   ctx.translate(-w / 2, -h / 2)
-  if (s.kind === 'group') for (const k of s.kids) drawShape(ctx, k, k.box[0] * w, k.box[1] * h, k.box[2] * w, k.box[3] * h)
+  if (s.kind === 'group') {
+    if (s.fill?.kind && s.fill !== group?.fill) group = { ...s, w, h, at: ctx.getTransform(), paths: [{ trace: ctx => ctx.roundRect(0, 0, w, h, 0) }] }
+    for (const k of s.kids) drawShape(ctx, k, k.box[0] * w, k.box[1] * h, k.box[2] * w, k.box[3] * h, group)
+  }
   else if (s.kind === 'chart') { if (s.model) drawChart(ctx, s.model, w, h) }
   else if (s.kind === 'line') drawConnector(ctx, s, w, h)
   else {
     // ponytail: an outline of its own (custGeom, freehand) becomes its bounding box
     const radius = s.kind === 'roundRect' ? Math.min(w, h) * s.radius : 0
     const { box, paths } = outline(s.kind, s.adjust, w, h) ?? {
-      paths: [{ stroke: true, trace: () => s.kind === 'ellipse' ? ctx.ellipse(w / 2, h / 2, w / 2, h / 2, 0, 0, 2 * Math.PI) : ctx.roundRect(0, 0, w, h, radius) }]
+      paths: [{ stroke: true, trace: ctx => s.kind === 'ellipse' ? ctx.ellipse(w / 2, h / 2, w / 2, h / 2, 0, 0, 2 * Math.PI) : ctx.roundRect(0, 0, w, h, radius) }]
     }
     const flip = () => { ctx.translate(s.flipH ? w : 0, s.flipV ? h : 0); ctx.scale(s.flipH ? -1 : 1, s.flipV ? -1 : 1) }
     const trace = paths => {
@@ -207,8 +213,8 @@ export function drawShape(ctx, s, x, y, w, h) {
     const filled = paths.filter(p => p.fill !== 'none')
     for (const p of s.fill ? filled : []) {
       trace([p])
-      ctx.fillStyle = s.fill
-      ctx.fill()
+      if (s.fill === group?.fill) { ctx.save(); ctx.setTransform(group.at); fillShape(ctx, s.fill, group); ctx.restore() }
+      else fillShape(ctx, s.fill, { ...s, paths: filled, w, h })
       if (SHADE[p.fill]) { ctx.fillStyle = SHADE[p.fill]; ctx.fill() }
     }
     if (s.image) {

@@ -6,9 +6,9 @@ import { loadOfficeFonts } from './fonts.js'
 const MAX_PICTURE = 1e8 // decoded pixels
 
 /** Decodes the pictures of a sheet in place. Formats a canvas cannot draw (EMF, WMF) and broken files are left out. */
-async function loadPictures(shapes, decode) {
+async function loadPictures({ shapes, pictures }, decode) {
   const images = new Map()
-  for (const s of allShapes(shapes)) {
+  for (const s of [...allShapes(shapes), ...pictures]) {
     const [w, h] = s.picture && imageSize(s.picture) || [0, 0]
     if (w * h > 0 && w * h <= MAX_PICTURE && !images.has(s.picture)) images.set(s.picture, await decode(s.picture).catch(() => null))
     s.image = images.get(s.picture)
@@ -17,7 +17,7 @@ async function loadPictures(shapes, decode) {
 
 async function canvasFactory(model) {
   if (typeof OffscreenCanvas !== 'undefined') {
-    await loadPictures(model.shapes, bytes => createImageBitmap(new Blob([bytes])))
+    await loadPictures(model, bytes => createImageBitmap(new Blob([bytes])))
     return (w, h) => new OffscreenCanvas(w, h)
   }
   const peer = '@napi-rs/canvas' // a variable, so that browser bundlers do not try to resolve it
@@ -28,7 +28,7 @@ async function canvasFactory(model) {
     throw new Error('No canvas available. In Node, run: npm install @napi-rs/canvas', { cause })
   }
   await loadOfficeFonts(napi.GlobalFonts, [...model.fonts])
-  await loadPictures(model.shapes, bytes => napi.loadImage(bytes))
+  await loadPictures(model, bytes => napi.loadImage(bytes))
   return napi.createCanvas
 }
 

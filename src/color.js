@@ -16,6 +16,13 @@ function relight(hex, change) {
   const room = x => 1 - Math.abs(2 * x - 1), k = room(l) ? room(l2) / room(l) : 0
   return toHex(rgb.map(c => l2 + (c - l) * k))
 }
+/** Multiplies the saturation in HSL. */
+function saturate(hex, by) {
+  const rgb = channels(hex), max = Math.max(...rgb), min = Math.min(...rgb), l = (max + min) / 2, most = Math.min(l, 1 - l) * 2
+  // The channels keep their distances from L in proportion, and full saturation is the limit.
+  const k = max > min ? Math.min(Math.max(0, by), most / (max - min)) : 0
+  return toHex(rgb.map(c => l + (c - l) * k))
+}
 export const applyTint = (hex, tint) => relight(hex, l => tint < 0 ? l * (1 + tint) : l * (1 - tint) + tint)
 
 export function themeColors(themeRoot) {
@@ -30,10 +37,13 @@ export function themeColors(themeRoot) {
 const ALIAS = { bg1: 'lt1', tx1: 'dk1', bg2: 'lt2', tx2: 'dk2' }
 const PRESET = { black: '000000', white: 'FFFFFF', red: 'FF0000' }
 
-/** '#rrggbb' or '#rrggbbaa' of the DrawingML colour element inside `node`, or null. */
-export function shapeColor(node, colors) {
-  const c = node?.kids.find(k => k.name.endsWith('Clr')), v = c?.attrs.val
-  let hex = { srgbClr: v, sysClr: c?.attrs.lastClr, prstClr: PRESET[v], schemeClr: colors[THEME_ORDER.indexOf(ALIAS[v] ?? v)] }[c?.name], alpha = ''
+/**
+ * '#rrggbb' or '#rrggbbaa' of the DrawingML colour element inside `node`, or null. Fills with more than one colour and those of a
+ * theme pass `style`, the colour that phClr stands for or ''; only then satMod counts.
+ */
+export function shapeColor(node, colors, style) {
+  const c = node?.kids.find(k => k.name.endsWith('Clr')), v = c?.attrs.val, own = v === 'phClr' && style
+  let hex = { srgbClr: v, sysClr: c?.attrs.lastClr, prstClr: PRESET[v], schemeClr: own ? own.slice(1, 7) : colors[THEME_ORDER.indexOf(ALIAS[v] ?? v)] }[c?.name], alpha = own ? own.slice(7) : ''
   if (!/^[\da-f]{6}$/i.test(hex ?? '')) return null
   // Shade and tint mix with black and white in linear light.
   const mix = f => toHex(channels(hex).map(x => {
@@ -46,6 +56,7 @@ export function shapeColor(node, colors) {
     else if (name === 'tint') hex = mix(x => 1 - (1 - x) * Math.min(1, Math.abs(n)))
     else if (name === 'lumMod') hex = relight(hex, l => l * n)
     else if (name === 'lumOff') hex = relight(hex, l => l + n)
+    else if (name === 'satMod' && style !== undefined) hex = saturate(hex, number(attrs.val, 100000) / 100000)
     else if (name === 'alpha') alpha = toHex([n])
   }
   return `#${hex}${alpha}`.toLowerCase()

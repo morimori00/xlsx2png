@@ -1,5 +1,6 @@
 import { seriesColor } from './color.js'
-import { baseFont, drawTextBox, emu, layoutText, readFill, readFont, readLine, readText, stroke } from './drawing.js'
+import { baseFont, drawTextBox, emu, layoutText, readFont, readLine, readText, stroke } from './drawing.js'
+import { fillPath, readPaint } from './fill.js'
 import { lineHeight } from './fonts.js'
 import { formatValue, general } from './format.js'
 import { cssFont, wrap } from './text.js'
@@ -40,7 +41,7 @@ function readLabels(node, theme, font, inherited) {
   const one = n => ({
     value: on(n, 'showVal', theme), category: on(n, 'showCatName', theme), series: on(n, 'showSerName', theme), percent: on(n, 'showPercent', theme), size: on(n, 'showBubbleSize', theme), layout: readLayout(n), range: isOn(find(n, 'showDataLabelsRange')?.attrs.val),
     position: val(n, 'dLblPos'), separator: kid(n, 'separator')?.text, code: kid(n, 'numFmt') && !isOn(kid(n, 'numFmt').attrs.sourceLinked) ? kid(n, 'numFmt').attrs.formatCode : null,
-    font: textFont(n, theme, font), fill: readFill(kid(n, 'spPr'), theme), text: readText(kid(kid(n, 'tx'), 'rich'), theme, textFont(n, theme, font), 'center')
+    font: textFont(n, theme, font), fill: readPaint(kid(n, 'spPr'), theme), text: readText(kid(kid(n, 'tx'), 'rich'), theme, textFont(n, theme, font), 'center')
   })
   const all = isOn(val(node, 'delete')) ? {} : one(node)
   all.items = new Map(kids(node, 'dLbl').map(n => [num(n, 'idx', -1), isOn(val(n, 'delete')) ? {} : { ...all, ...one(n), position: val(n, 'dLblPos') ?? all.position }]))
@@ -70,10 +71,10 @@ const seriesName = (node, lookup) => {
 function readSeries(node, { type, theme, font, lookup, labels, date1904, vary, style, markers }) {
   const index = num(node, 'idx', 0), color = seriesColor(index, theme.colors), props = kid(node, 'spPr'), lineLike = ['lineChart', 'scatterChart', 'radarChart', 'stockChart'].includes(type)
   const paint = (spPr, base) => lineLike
-    ? { fill: base, ...readLine(kid(spPr, 'ln'), theme, base, 3) } : { fill: readFill(spPr, theme, base), ...readLine(kid(spPr, 'ln'), theme, null, 1) }
+    ? { fill: base, ...readLine(kid(spPr, 'ln'), theme, base, 3) } : { fill: readPaint(spPr, theme, base), ...readLine(kid(spPr, 'ln'), theme, null, 1) }
   const marker = (m, own) => {
     const symbol = val(m, 'symbol') ?? (markers ? ['diamond', 'square', 'triangle', 'x', 'star', 'circle', 'dash'][index % 7] : 'none'), spPr = kid(m, 'spPr')
-    return { symbol, size: num(m, 'size', 5) * 96 / 72, fill: readFill(spPr, theme, own), ...readLine(kid(spPr, 'ln'), theme, own, 1) }
+    return { symbol, size: num(m, 'size', 5) * 96 / 72, fill: readPaint(spPr, theme, own), ...readLine(kid(spPr, 'ln'), theme, own, 1) }
   }
   const main = paint(props, color)
   const cats = readData(kid(node, 'cat') ?? kid(node, 'xVal'), lookup), vals = readData(kid(node, 'val') ?? kid(node, 'yVal'), lookup) ?? { values: [], codes: [] }
@@ -124,7 +125,7 @@ export function readChart(root, theme, lookup, warn) {
       type, series: series.map(s => readSeries(s, context)).sort((a, b) => a.order - b.order), horizontal: val(node, 'barDir') === 'bar', grouping: val(node, 'grouping', 'standard'), filled: style === 'filled',
       gap: num(node, 'gapWidth', 150) / 100, overlap: num(node, 'overlap', 0) / 100, start: num(node, 'firstSliceAng', 0), hole: type === 'doughnutChart' ? num(node, 'holeSize', 50) / 100 : 0, bubble: num(node, 'bubbleScale', 100) / 100,
       axes: kids(node, 'axId').map(a => a.attrs.val), high: high && readLine(kid(kid(high, 'spPr'), 'ln'), theme, '#000000', 1),
-      bars: bars && ['upBars', 'downBars'].map((n, i) => { const p = kid(kid(bars, n), 'spPr'); return { fill: readFill(p, theme, i ? '#404040' : '#ffffff'), ...readLine(kid(p, 'ln'), theme, '#000000', 1) } })
+      bars: bars && ['upBars', 'downBars'].map((n, i) => { const p = kid(kid(bars, n), 'spPr'); return { fill: readPaint(p, theme, i ? '#404040' : '#ffffff'), ...readLine(kid(p, 'ln'), theme, '#000000', 1) } })
     })
   }
   if (kid(plot, 'dTable')) warn('the data table of a chart is not drawn')
@@ -140,8 +141,8 @@ export function readChart(root, theme, lookup, warn) {
   }
   return {
     date1904, font, title, groups, axes: new Map(plot.kids.filter(k => /Ax$/.test(k.name)).map(k => readAxis(k, theme, font, lookup)).map(a => [a.id, a])),
-    layout: readLayout(plot), plot: { fill: readFill(kid(plot, 'spPr'), theme), ...readLine(kid(kid(plot, 'spPr'), 'ln'), theme) }, blanks: val(chart, 'dispBlanksAs', theme.excel2007 ? 'gap' : 'zero'),
-    fill: readFill(props, theme, '#ffffff'), ...readLine(kid(props, 'ln'), theme, '#868686', 1), rounded: on(root, 'roundedCorners', theme),
+    layout: readLayout(plot), plot: { fill: readPaint(kid(plot, 'spPr'), theme), ...readLine(kid(kid(plot, 'spPr'), 'ln'), theme) }, blanks: val(chart, 'dispBlanksAs', theme.excel2007 ? 'gap' : 'zero'),
+    fill: readPaint(props, theme, '#ffffff'), ...readLine(kid(props, 'ln'), theme, '#868686', 1), rounded: on(root, 'roundedCorners', theme),
     legend: legend && { side: val(legend, 'legendPos', 'r'), overlay: on(legend, 'overlay', theme), layout: readLayout(legend), font: textFont(legend, theme, font), hidden: new Set(kids(legend, 'legendEntry').filter(e => isOn(val(e, 'delete', '0'))).map(e => num(e, 'idx', -1))) }
   }
 }
@@ -236,7 +237,7 @@ function drawMarker(ctx, m, x, y) {
   else if (m.symbol === 'triangle') path([[0, -1], [1, 1], [-1, 1]])
   else if (m.symbol === 'square') path([[-1, -1], [1, -1], [1, 1], [-1, 1]])
   else { ctx.beginPath(); ctx.arc(x, y, r, 0, 2 * Math.PI) }
-  if (m.fill) { ctx.fillStyle = m.fill; ctx.fill() }
+  fillPath(ctx, m.fill, [x - r, y - r, 2 * r, 2 * r])
   stroke(ctx, m)
 }
 
@@ -248,6 +249,11 @@ function trace(ctx, points, smooth, move = true) {
     const [x0, y0] = points[i - 2] ?? points[i - 1], [x1, y1] = points[i - 1], [x3, y3] = points[i + 1] ?? points[i]
     ctx.bezierCurveTo(x1 + (x - x0) / 6, y1 + (y - y0) / 6, x - (x3 - x1) / 6, y - (y3 - y1) / 6, x, y)
   })
+}
+
+const bounds = points => {
+  const [l, t, r, b] = points.reduce(([l, t, r, b], [x, y]) => [Math.min(l, x), Math.min(t, y), Math.max(r, x), Math.max(b, y)], [Infinity, Infinity, -Infinity, -Infinity])
+  return [l, t, r - l, b - t]
 }
 
 /** Text of a data label, or '' for none. */
@@ -269,8 +275,10 @@ function drawLabel(ctx, l, text, x, y, align = 'center') {
   const lines = text.split('\n'), height = l.font.size * 1.6
   if (l.fill) {
     const w = Math.max(...lines.map(t => widthOf(ctx, l.font, t))) + 6
-    ctx.fillStyle = l.fill
-    ctx.fillRect(align === 'center' ? x - w / 2 : align === 'left' ? x - 3 : x - w + 3, y - height * lines.length / 2, w, height * lines.length)
+    const box = [align === 'center' ? x - w / 2 : align === 'left' ? x - 3 : x - w + 3, y - height * lines.length / 2, w, height * lines.length]
+    ctx.beginPath()
+    ctx.rect(...box)
+    fillPath(ctx, l.fill, box)
   }
   lines.forEach((t, k) => label(ctx, l.font, t, x, y + (k - (lines.length - 1) / 2) * height, align))
 }
@@ -290,7 +298,7 @@ export function drawChart(ctx, m, w, h) {
   ctx.save()
   ctx.beginPath()
   ctx.roundRect(0, 0, w, h, m.rounded ? 12 : 0)
-  if (m.fill) { ctx.fillStyle = m.fill; ctx.fill() }
+  fillPath(ctx, m.fill, [0, 0, w, h])
   stroke(ctx, m)
   ctx.clip()
   const area = { l: 10, t: 9, r: w - 10, b: h - 9 }
@@ -352,7 +360,7 @@ function drawLegend(ctx, m, area, w, h) {
       } else {
         ctx.beginPath()
         ctx.rect(left + (key - 7) / 2, middle - 3.5, 7, 7)
-        if (paint.fill) { ctx.fillStyle = paint.fill; ctx.fill() }
+        fillPath(ctx, paint.fill, [left + (key - 7) / 2, middle - 3.5, 7, 7])
         stroke(ctx, { ...paint, lineWidth: Math.min(1, paint.lineWidth) })
       }
       let t = text
@@ -468,7 +476,7 @@ function drawPlot(ctx, m, groups, area, inner) {
   const segment = (vertical, t, style) => { ctx.beginPath(); if (vertical) { ctx.moveTo(X(t), plot.t); ctx.lineTo(X(t), plot.b) } else { ctx.moveTo(plot.l, Y(t)); ctx.lineTo(plot.r, Y(t)) } stroke(ctx, style) }
   ctx.beginPath()
   ctx.rect(plot.l, plot.t, plot.r - plot.l, plot.b - plot.t)
-  if (m.plot.fill) { ctx.fillStyle = m.plot.fill; ctx.fill() }
+  fillPath(ctx, m.plot.fill, [plot.l, plot.t, plot.r - plot.l, plot.b - plot.t])
   stroke(ctx, m.plot)
   for (const a of axes) if (a.axis.grid) for (const t of a.ticks) segment(!a.vertical, t, a.axis.grid)
 
@@ -536,8 +544,9 @@ function drawBars(ctx, g, p, point, labels) {
     const from = at * slot + width * g.gap / 2 + (stacked ? 0 : k * width * (1 - overlap))
     const [x1, y1] = point(from, stacked ? span[0] : base), [x2, y2] = point(from + width, span[1]), style = s.color(i)
     ctx.beginPath()
-    ctx.rect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1))
-    if (style.fill) { ctx.fillStyle = style.fill; ctx.fill() }
+    const box = [Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1)]
+    ctx.rect(...box)
+    fillPath(ctx, style.fill, box)
     stroke(ctx, style)
     const l = labelOf(s, i), text = labelText(l, s, i)
     if (!text) return
@@ -557,10 +566,11 @@ function drawAreas(ctx, g, p, point, labels) {
     const spots = g.spans[k].map((span, i) => [p.xs.slot(i), span ?? [base, base]]).filter(([at]) => at !== null).sort((a, b) => a[0] - b[0])
     if (!spots.length) return
     ctx.beginPath()
-    trace(ctx, spots.map(([at, span]) => point(p.xs.at(at), span[1])), false)
-    trace(ctx, spots.reverse().map(([at, span]) => point(p.xs.at(at), stacked ? span[0] : base)), false, false)
+    const over = spots.map(([at, span]) => point(p.xs.at(at), span[1])), under = spots.reverse().map(([at, span]) => point(p.xs.at(at), stacked ? span[0] : base))
+    trace(ctx, over, false)
+    trace(ctx, under, false, false)
     ctx.closePath()
-    if (s.fill) { ctx.fillStyle = s.fill; ctx.fill() }
+    fillPath(ctx, s.fill, bounds([...over, ...under]))
     stroke(ctx, s)
     s.values.forEach((v, i) => {
       const l = labelOf(s, i), text = labelText(l, s, i), at = p.xs.slot(i)
@@ -624,8 +634,9 @@ function drawSeriesLines(ctx, g, p, point, labels, blanks) {
       if (!a || !b) return
       const style = g.bars[b[1] <= a[1] ? 0 : 1]
       ctx.beginPath()
-      ctx.rect(a[0] - width / 2, Math.min(a[1], b[1]), width, Math.abs(a[1] - b[1]))
-      if (style.fill) { ctx.fillStyle = style.fill; ctx.fill() }
+      const box = [a[0] - width / 2, Math.min(a[1], b[1]), width, Math.abs(a[1] - b[1])]
+      ctx.rect(...box)
+      fillPath(ctx, style.fill, box)
       stroke(ctx, style)
     })
   }
@@ -654,7 +665,7 @@ function drawPoints(ctx, g, p, point, labels, size) {
       if (!at || !radius) continue
       ctx.beginPath()
       ctx.arc(...at, radius, 0, 2 * Math.PI)
-      if (style.fill) { ctx.fillStyle = style.fill; ctx.fill() }
+      fillPath(ctx, style.fill, [at[0] - radius, at[1] - radius, 2 * radius, 2 * radius], 'ellipse')
       stroke(ctx, style)
       const l = labelOf(s, i), text = labelText(l, s, i)
       if (text) labels.push(beside(l, text, at, radius))
@@ -677,7 +688,8 @@ function drawPie(ctx, m, g, area) {
       if (inner) ctx.arc(x, y, inner, angle + turn, angle, true); else ctx.moveTo(x, y)
       ctx.arc(x, y, outer, angle, angle + turn)
       ctx.closePath()
-      if (style.fill) { ctx.fillStyle = style.fill; ctx.fill() }
+      const edge = [inner, outer].flatMap(r => Array.from({ length: 33 }, (_, j) => [x + Math.cos(angle + turn * j / 32) * r, y + Math.sin(angle + turn * j / 32) * r]))
+      fillPath(ctx, style.fill, bounds(edge), 'circle')
       stroke(ctx, style)
       angle += turn
       const l = labelOf(s, i), text = labelText(l, s, i, v / sum)
@@ -703,7 +715,7 @@ function drawRadar(ctx, m, groups, area) {
   for (const g of groups) for (const s of g.series) {
     const points = Array.from({ length: count }, (_, i) => at(i, scale.at(s.values[i] ?? 0)))
     ring(points)
-    if (g.filled) { ctx.fillStyle = s.fill; ctx.fill() } else stroke(ctx, s)
+    if (g.filled) fillPath(ctx, s.fill, bounds(points), 'circle'); else stroke(ctx, s)
     points.forEach((q, i) => { if (!g.filled) drawMarker(ctx, s.marker, ...q); const l = labelOf(s, i), text = labelText(l, s, i); if (text) labels.push(beside(l, text, q, 3)) })
   }
   if (!axis.hidden && axis.labels !== 'none') for (const v of scale.ticks) label(ctx, axis.font, formatValue(v / axis.units, axis.code ?? series[0].codes[0] ?? 'General'), cx - 5, at(0, scale.at(v))[1], 'right')

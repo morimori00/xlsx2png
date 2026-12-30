@@ -338,16 +338,18 @@ export async function readWorkbook(data) {
 
       const related = await relations(read, target.path), drawing = related.find(r => r.type === 'drawing')?.path, drawingXml = drawing && await read(drawing)
       if (drawingXml) theme.excel2007 = /<AppVersion>12\./.test(await read('docProps/app.xml') ?? '')
-      const shapes = drawingXml ? readDrawing(parseXml(drawingXml), theme) : [], every = allShapes(shapes), charts = []
+      const shapes = drawingXml ? readDrawing(parseXml(drawingXml), theme) : [], every = [...allShapes(shapes), ...theme.pictures], charts = [], loaded = new Map() // one picture is often used many times
+      const picture = async path => {
+        if (path && !loaded.has(path)) loaded.set(path, await read(path, true))
+        return loaded.get(path)
+      }
       if (every.some(s => s.picture || s.chart)) {
-        const targets = await relations(read, drawing), loaded = new Map() // one picture is often used many times
+        const targets = await relations(read, drawing)
         for (const s of every) {
           const path = targets.find(r => r.id === (s.picture ?? s.chart))?.path
           if (s.chart && !/\/chart$/.test(s.uri ?? '')) warn('a chart of a newer kind (waterfall, treemap, ...) is not drawn')
-          else if (s.chart) { const chartXml = path && await read(path); if (chartXml) charts.push([s, parseXml(chartXml)]) }
-          if (!s.picture) continue
-          if (path && !loaded.has(path)) loaded.set(path, await read(path, true))
-          s.picture = loaded.get(path)
+          else if (s.chart) { const chartXml = path && await read(path); if (chartXml) charts.push([s, parseXml(chartXml), path]) }
+          if (s.picture) s.picture = await picture(path)
         }
       }
 
@@ -356,7 +358,13 @@ export async function readWorkbook(data) {
       delete sheet.root
       const book = await makeBook(target, [...formulaTexts(rules), ...charts.flatMap(([, root]) => uncached(root))], rules.length > 0, xml => readValues(xml, styles, strings, date1904))
       if (rules.length) applyRules(sheet, rules, book, target.name, warn)
-      for (const [s, root] of charts) s.model = readChart(root, theme, ref => cellsOf(ref, book), warn)
+      for (const [s, root, chart] of charts) {
+        const from = theme.pictures.length
+        s.model = readChart(root, theme, ref => cellsOf(ref, book), warn)
+        const fills = theme.pictures.slice(from), targets = fills.length ? await relations(read, chart) : []
+        for (const f of fills) f.picture = await picture(targets.find(r => r.id === f.picture)?.path)
+      }
+      sheet.pictures = theme.pictures
       sheet.fonts = new Set([...sheet.cells.map(c => c.style.font.name), ...theme.fonts])
       return sheet
     }
