@@ -53,7 +53,7 @@ await writeFile('out.png', await sheetToPng(await readFile('book.xlsx'), { sheet
 
 ### 図形、グループ、画像
 
-四角形、角丸、楕円、直線、矢印、テキストボックス。グループは入れ子、回転、反転、拡大縮小に対応します。画像はPNG、JPEG、GIFです。図形内の文字は、禁則処理も含めてExcelと同じ位置で折り返します。[shapes.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/shapes.xlsx)
+四角形、角丸、楕円、三角形、ひし形、ブロック矢印、山形、フローチャートの主な記号、四角形の吹き出し、直線、矢印、テキストボックス。グループは入れ子、回転、反転、拡大縮小に対応します。画像はPNG、JPEG、GIFです。図形内の文字は、禁則処理も含めてExcelと同じ位置で折り返します。[shapes.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/shapes.xlsx)
 
 ![図形、グループ、画像](https://raw.githubusercontent.com/morimori00/xlsx2png/main/docs/samples/shapes.png)
 
