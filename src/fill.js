@@ -68,35 +68,44 @@ function imageDpi(b) {
 
 // ---- Drawing ----
 
+const MAX_CORNERS = 1000 // of an outline that a gradient follows
 const canvas = (ctx, w, h) => typeof OffscreenCanvas === 'undefined' ? new ctx.canvas.constructor(w, h) : new OffscreenCanvas(w, h)
-/** A small image for the fill; the last one is kept, since columns and the parts of a shape often need the same again. */
+const KEEP = 16, MAX_PIXELS = 2e7
+const kept = new WeakMap() // by canvas: the last small images, and how many of their pixels may still be calculated
+const memory = ctx => { if (!kept.has(ctx.canvas)) kept.set(ctx.canvas, { images: [], left: MAX_PIXELS }); return kept.get(ctx.canvas) }
+/** The side of an image that is wanted, much smaller once a drawing has used up what it may calculate. */
+const side = (ctx, wanted, most) => clamp(Math.ceil(wanted), 1, memory(ctx).left > 0 ? most : 16)
+/** A small image for the fill; the last ones are kept, since columns and the parts of a shape often need the same again. */
 function drawn(ctx, fill, w, h, key, paint) {
-  if (fill.last?.key !== key) {
-    fill.last = { key, image: canvas(ctx, w, h) }
-    paint(fill.last.image.getContext('2d'))
-  }
-  return fill.last.image
+  const m = memory(ctx), found = m.images.find(i => i.fill === fill && i.key === key)
+  if (found) return found.image
+  const image = canvas(ctx, w, h)
+  paint(image.getContext('2d'))
+  m.left -= w * h
+  m.images = [{ fill, key, image }, ...m.images.slice(0, KEEP - 1)]
+  return image
 }
 
 /** Fills the current path, whose bounds are `box` = [x, y, w, h], and keeps it. `form` is what a gradient along the shape follows. */
-export function fillPath(ctx, fill, box, form = 'rect') {
+export function fillPath(ctx, fill, box, form = 'rect', rule = 'nonzero') {
   if (!fill) return
-  if (typeof fill === 'string') { ctx.fillStyle = fill; ctx.fill(); return }
-  if (fill.kind === 'picture' && !fill.image) { fillPath(ctx, fill.fallback, box, form); return }
+  if (typeof fill === 'string') { ctx.fillStyle = fill; ctx.fill(rule); return }
+  if (fill.kind === 'picture' && !fill.image) { fillPath(ctx, fill.fallback, box, form, rule); return }
   if (!(box[2] > 0 && box[3] > 0 && box.every(Number.isFinite))) return
   ctx.save()
-  const style = { gradient, pattern, picture }[fill.kind](ctx, fill, box, form)
-  if (style) { ctx.fillStyle = style; ctx.fill() }
+  const style = { gradient, pattern, picture }[fill.kind](ctx, fill, box, form, rule)
+  if (style) { ctx.fillStyle = style; ctx.fill(rule) }
   ctx.restore()
 }
 
 /** The same for a shape of w x h px, made of `paths`, or a group: its fill is turned and flipped with it, unless it is `upright`. */
-export function fillShape(ctx, fill, { paths, w, h, flipH, flipV, kind }) {
-  if (typeof fill === 'string') { fillPath(ctx, fill); return }
+export function fillShape(ctx, fill, { paths, w, h, flipH, flipV, kind }, rule) {
+  if (typeof fill === 'string') { fillPath(ctx, fill, null, null, rule); return }
   const { a, b } = ctx.getTransform(), angle = fill.upright ? Math.atan2(b, a) : 0, cos = Math.cos(angle), sin = Math.sin(angle), box = [Infinity, Infinity, -Infinity, -Infinity]
-  let last
+  let last, count = 0
   const add = (x, y) => {
     last = [x, y]
+    count++
     if (fill.upright) { x = flipH ? w - x : x; y = flipV ? h - y : y; [x, y] = [x * cos - y * sin, x * sin + y * cos] }
     ;[[x, 0], [y, 1]].forEach(([v, i]) => { box[i] = Math.min(box[i], v); box[i + 2] = Math.max(box[i + 2], v) })
   }
@@ -117,7 +126,7 @@ export function fillShape(ctx, fill, { paths, w, h, flipH, flipV, kind }) {
   ctx.save()
   if (fill.upright) ctx.rotate(-angle)
   else { ctx.translate(flipH ? w : 0, flipV ? h : 0); ctx.scale(flipH ? -1 : 1, flipV ? -1 : 1) }
-  fillPath(ctx, fill, [box[0], box[1], box[2] - box[0], box[3] - box[1]], /^(rect|roundRect|group)$/.test(kind) ? 'rect' : kind === 'ellipse' ? kind : 'circle')
+  fillPath(ctx, fill, [box[0], box[1], box[2] - box[0], box[3] - box[1]], /^(rect|roundRect|group)$/.test(kind) ? 'rect' : kind === 'ellipse' ? kind : (fill.upright && (angle || flipH || flipV)) || count > MAX_CORNERS ? 'circle' : { paths, rule }, rule)
   ctx.restore()
 }
 
@@ -135,7 +144,8 @@ function gradient(ctx, fill, [x, y, w, h], form) {
   let area = fill.tile ? inset(fill.tile) : [x, y, x + w, y + h]
   if (!(area[2] > area[0] && area[3] > area[1])) area = [x, y, x + w, y + h]
   const [left, top, right, bottom] = area, tw = right - left, th = bottom - top, cx = (left + right) / 2, cy = (top + bottom) / 2
-  let dx = Math.cos(fill.angle) * (fill.scaled ? tw : 1), dy = Math.sin(fill.angle) * (fill.scaled ? th : 1)
+  // Scaled, the lines of one colour are stretched with the rectangle: at 45 degrees they run along its diagonal.
+  let dx = Math.cos(fill.angle) * (fill.scaled ? th : 1), dy = Math.sin(fill.angle) * (fill.scaled ? tw : 1)
   const unit = Math.hypot(dx, dy) || 1, length = (Math.abs(dx) * tw + Math.abs(dy) * th) / unit // from the first corner to the last one
   dx /= unit
   dy /= unit
@@ -148,17 +158,10 @@ function gradient(ctx, fill, [x, y, w, h], form) {
 
   // Colours run from the focus, inside of which all is the first one, to an outer rectangle or ellipse. A canvas has no such gradient,
   // so it becomes a small image, one of its pixels wider than the shape on every side.
-  const round = fill.path === 'circle' || (fill.path === 'shape' && form !== 'rect'), focus = inset(fill.focus), outer = [...area]
+  const round = fill.path === 'circle' || (fill.path === 'shape' && form !== 'rect'), focus = inset(fill.focus)
   for (const i of [0, 1]) if (focus[i] > focus[i + 2]) focus[i] = focus[i + 2] = (focus[i] + focus[i + 2]) / 2
-  if (round && (fill.path === 'circle' || form === 'circle')) {
-    // The circle goes through the corners, and the focus has the same place in its square as in the rectangle.
-    const r = Math.hypot(tw, th) / 2
-    for (const i of [0, 1, 2, 3]) {
-      outer[i] = [cx, cy][i % 2] + (i < 2 ? -r : r)
-      focus[i] = [cx, cy][i % 2] + (focus[i] - [cx, cy][i % 2]) / [tw, th][i % 2] * 2 * r
-    }
-  }
-  const grow = outer.map((v, i) => v - focus[i])
+  const circle = round && (fill.path === 'circle' || form !== 'ellipse') && circles(fill.focus, [x, y, w, h], area)
+  const grow = area.map((v, i) => v - focus[i])
   const within = (px, py, t) => {
     const l = focus[0] + grow[0] * t, u = focus[1] + grow[1] * t, r = focus[2] + grow[2] * t, b = focus[3] + grow[3] * t
     return round ? ((2 * px - l - r) / (r - l)) ** 2 + ((2 * py - u - b) / (b - u)) ** 2 <= 1 : px >= l && px <= r && py >= u && py <= b
@@ -166,20 +169,22 @@ function gradient(ctx, fill, [x, y, w, h], form) {
   const level = (px, py) => {
     if (!fill.path) return ((px - cx) * dx + (py - cy) * dy) / length + 0.5
     let low = 0, high = 1
+    if (circle) return circle(px, py)
     if (within(px, py, 0)) return 0
     for (let k = 0; k < 11; k++) { const t = (low + high) / 2; if (within(px, py, t)) high = t; else low = t }
     return high
   }
   // Beyond its tile a gradient goes on mirrored.
   const fold = (v, from, size) => { const u = (v - from) / size, k = Math.floor(u); return from + size * (k % 2 ? 1 - u + k : u - k) }
-  const colors = fill.colors ??= Array.from({ length: 1025 }, (_, i) => colorAt(fill, i / 1024))
-  const nx = clamp(Math.ceil(w), 1, 256), ny = clamp(Math.ceil(h), 1, 256), image = drawn(ctx, fill, nx + 2, ny + 2, [x, y, w, h, form].join(), pen => {
-    const pixels = pen.createImageData(nx + 2, ny + 2)
+  const colors = () => Array.from({ length: 1025 }, (_, i) => colorAt(fill, i / 1024))
+  const nx = side(ctx, w, 256), ny = side(ctx, h, 256), outlined = fill.path === 'shape' && form.paths, image = drawn(ctx, fill, nx + 2, ny + 2, [x, y, w, h, nx, ny, outlined ? 'outline' : form].join(), pen => {
+    if (outlined) { followOutline(pen, form, colors(), [(focus[0] + focus[2]) / 2, (focus[1] + focus[3]) / 2], [1 - x * nx / w, 1 - y * ny / h, nx / w, ny / h]); return }
+    const pixels = pen.createImageData(nx + 2, ny + 2), palette = colors()
     for (let j = 0; j < ny + 2; j++) {
       for (let i = 0; i < nx + 2; i++) {
         let px = x + (i - 0.5) / nx * w, py = y + (j - 0.5) / ny * h
         if (fill.tile) { px = fold(px, left, tw); py = fold(py, top, th) }
-        pixels.data.set(colors[Math.round(clamp(level(px, py), 0, 1) * 1024)], (j * (nx + 2) + i) * 4)
+        pixels.data.set(palette[Math.round(clamp(level(px, py), 0, 1) * 1024)], (j * (nx + 2) + i) * 4)
       }
     }
     pen.putImageData(pixels, 0, 0)
@@ -201,6 +206,38 @@ const PATTERNS = new Map(`horz ff00000000000000, vert 8080808080808080, dnDiag 8
   dotGrid aa00800080008000, dotDmnd 8000220008002200, shingle 038448300c020101, trellis ff66ff99ff66ff99, sphere 77898f8f7798f8f8, smGrid ff888888ff888888,
   smCheck 9966669999666699, lgCheck f0f0f0f00f0f0f0f, openDmnd 8244281028448201, solidDmnd 10387cfe7c381000`.split(/,\s+/).map(p => p.split(' ')))
 
+/**
+ * Position of a colour between the focus and the circle through the corners. Measured in Excel: circles grow and move evenly from a
+ * point to the outer one, and that point divides the shape as the focus rectangle divides what it leaves over.
+ */
+function circles(focus, [x, y, w, h], [left, top, right, bottom]) {
+  const part = (a, b) => { const v = a / (a + b); return Number.isFinite(v) ? clamp(v, 0, 1) : 0.5 }
+  const fx = x + w * part(focus[0], focus[2]), fy = y + h * part(focus[1], focus[3]), mx = (left + right) / 2 - fx, my = (top + bottom) / 2 - fy
+  const a = (right - left) ** 2 / 4 + (bottom - top) ** 2 / 4 - mx * mx - my * my
+  return (px, py) => {
+    const dx = px - fx, dy = py - fy, far = dx * dx + dy * dy, along = dx * mx + dy * my
+    const t = a > 1e-6 * (mx * mx + my * my) ? (Math.sqrt(along * along + a * far) - along) / a : along > 0 ? far / (2 * along) : far ? 1 : 0
+    return Number.isFinite(t) ? t : 1
+  }
+}
+
+/** Paints the outline of a shape again and again, each time smaller and nearer to the focus. */
+function followOutline(pen, { paths, rule }, colors, [fx, fy], [dx, dy, kx, ky]) {
+  const steps = clamp(Math.ceil(Math.max(pen.canvas.width, pen.canvas.height) / 2), 8, 128), color = t => { const [r, g, b, a] = colors[Math.round(t * 1024)]; return `rgba(${Math.round(r)},${Math.round(g)},${Math.round(b)},${a / 255})` }
+  pen.globalCompositeOperation = 'copy'
+  pen.fillStyle = color(1)
+  pen.fillRect(0, 0, pen.canvas.width, pen.canvas.height)
+  pen.globalCompositeOperation = 'source-over'
+  for (let i = steps - 1; i > 0; i--) {
+    const t = i / steps
+    pen.setTransform(kx * t, 0, 0, ky * t, dx + fx * kx * (1 - t), dy + fy * ky * (1 - t))
+    pen.beginPath()
+    for (const p of paths) p.trace(pen)
+    pen.fillStyle = color(t - 0.5 / steps)
+    pen.fill(rule)
+  }
+}
+
 function pattern(ctx, fill, [x, y]) {
   const image = drawn(ctx, fill, 8, 8, '', pen => {
     for (let i = 0; i < 64; i++) {
@@ -215,7 +252,7 @@ function pattern(ctx, fill, [x, y]) {
   return ctx.createPattern(image, 'repeat')
 }
 
-function picture(ctx, fill, [x, y, w, h]) {
+function picture(ctx, fill, [x, y, w, h], _, rule) {
   const { image, crop, rect, tile, alpha } = fill
   const [l, t, r, b] = crop.map(v => Math.max(0, v)), sw = image.width * (1 - l - r), sh = image.height * (1 - t - b)
   if (!(sw > 0 && sh > 0)) return null
@@ -225,13 +262,13 @@ function picture(ctx, fill, [x, y, w, h]) {
     // A negative crop leaves a margin around the picture.
     const kx = w * (1 - rect[0] - rect[2]) / (1 - crop[0] - crop[2]), ky = h * (1 - rect[1] - rect[3]) / (1 - crop[1] - crop[3])
     if (!(kx > 0 && ky > 0)) return null
-    ctx.clip()
+    ctx.clip(rule)
     ctx.drawImage(...source, x + w * rect[0] + (l - crop[0]) * kx, y + h * rect[1] + (t - crop[1]) * ky, (1 - l - r) * kx, (1 - t - b) * ky)
     return null
   }
   const [dx, dy] = fill.dpi > 0 ? [fill.dpi, fill.dpi] : imageDpi(fill.picture), tw = sw * 96 / dx * tile.sx, th = sh * 96 / dy * tile.sy
   if (!(tw > 0.01 && th > 0.01)) return null
-  const { a, b: b2 } = ctx.getTransform(), size = (from, to) => clamp(Math.round(Math.min(from, to * Math.hypot(a, b2))), 1, 1024)
+  const { a, b: b2 } = ctx.getTransform(), size = (from, to) => side(ctx, Math.round(Math.min(from, to * Math.hypot(a, b2))), 1024)
   const nx = size(sw, tw), ny = size(sh, th), timesX = /x/.test(tile.flip) ? 2 : 1, timesY = /y/.test(tile.flip) ? 2 : 1
   const sheet = drawn(ctx, fill, nx * timesX, ny * timesY, `${nx},${ny}`, pen => {
     for (let k = 0; k < timesX * timesY; k++) {

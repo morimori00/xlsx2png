@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createCanvas, loadImage } from '@napi-rs/canvas'
+import { fillPath } from '../src/fill.js'
 import { drawChart, readChart } from '../src/chart.js'
 import { drawShape, readDrawing, readTheme } from '../src/drawing.js'
 import { sheetToPng } from '../src/index.js'
@@ -34,8 +35,9 @@ test('linear gradients run from corner to corner in their direction', () => {
   near(down(20, 1), RED, 8); near(down(180, 50), GREEN, 8); near(down(20, 99), BLUE, 8)
   const turned = draw(grad('<lin ang="2700000"/>'))
   near(turned(1, 1), RED, 8); near(turned(199, 99), BLUE, 8); near(turned(100, 50), GREEN); near(turned(150, 1), GREEN, 8)
-  // scaled: the direction is (w cos, h sin), so along the diagonal
-  near(draw(grad('<lin ang="2700000" scaled="1"/>'))(125, 1), GREEN, 8)
+  // scaled, as in Excel for Mac 16.94: one colour runs along the diagonal
+  const scaled = draw(grad('<lin ang="2700000" scaled="1"/>'))
+  near(scaled(198, 1), GREEN, 8); near(scaled(150, 25), GREEN, 8); near(scaled(1, 1), RED, 8)
   near(draw(grad(''))(199, 50), BLUE)
 })
 test('two colours, and three with equal ends, are mixed in favour of the brighter one', () => {
@@ -60,6 +62,11 @@ test('path gradients: circle through the corners, rectangle, focus', () => {
   near(rect(100, 50), RED, 20); near(rect(150, 50), GREEN, 20); near(rect(100, 75), GREEN, 20); near(rect(199, 50), BLUE, 20); near(rect(100, 1), BLUE, 20)
   const focus = draw(grad('<path path="rect"><fillToRect l="10000" t="30000" r="80000" b="20000"/></path>'))
   near(focus(21, 31), RED, 20); near(focus(39, 79), RED, 20); near(focus(120, 60), GREEN, 20)
+  // As measured in Excel: circles move from a point, here at 1/9 and 3/5 of the shape, to the one through the corners.
+  const moved = draw(grad('<path path="circle"><fillToRect l="10000" t="30000" r="80000" b="20000"/></path>'))
+  near(moved(22, 60), RED, 20); near(moved(109, 50), GREEN, 25); near(moved(199, 50), [0, 35, 220], 20)
+  const triangle = draw(grad('<path path="shape"><fillToRect l="50000" t="50000" r="50000" b="50000"/></path>'), { kind: 'triangle' })
+  near(triangle(100, 50), RED, 25); near(triangle(100, 75), GREEN, 25); near(triangle(60, 75), GREEN, 25); near(triangle(100, 98), BLUE, 25)
   // along the shape: an ellipse has its colours on its own outline
   const ellipse = draw(grad('<path path="shape"/>'), { kind: 'ellipse' })
   near(ellipse(150, 50), GREEN, 20); near(ellipse(100, 75), GREEN, 20); near(ellipse(1, 1), WHITE)
@@ -178,4 +185,14 @@ test('a missing or broken picture leaves the shape without a fill', async () => 
   near((await book('<tile/>', Buffer.from('nonsense')))(50, 50), WHITE)
   near((await book('<tile/>', image(), '<blip embed="other"/>'))(50, 50), WHITE)
   near((await book('<tile/>', image(), ''))(50, 50), WHITE)
+})
+test('very many different gradients are drawn in reasonable time', () => {
+  const start = performance.now(), ctx = createCanvas(300, 300).getContext('2d')
+  const stop = (pos, hex) => ({ pos, hex, rgba: [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)).concat(255) })
+  for (let i = 0; i < 5000; i++) {
+    ctx.beginPath()
+    ctx.rect(0, 0, 256, 256)
+    fillPath(ctx, { kind: 'gradient', stops: [stop(0, '#ff0000'), stop(1, '#0000ff')], path: 'circle', focus: [0.5, 0.5, 0.5, 0.5], angle: 0 }, [0, 0, 256, 256])
+  }
+  assert.ok(performance.now() - start < 20000)
 })
