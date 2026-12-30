@@ -433,8 +433,9 @@ function drawPlot(ctx, m, groups, area, inner) {
         p.xCode = p.x.code ?? series[0]?.cats?.codes[0] ?? 'General'
       } else {
         const c = categoryScale(p.x, series, m.date1904), between = p.y.between || c.count === 1
-        // A forecast adds empty categories, outside of all groups.
-        const count = Math.max(c.count, Math.min(20000, Math.ceil(most(bends.map(b => b[0])) - (between ? 0.5 : 0) - 1e-9) + 1)), added = Array.from({ length: count - c.count }, (_, i) => [c.count + i, ''])
+        // A forecast adds empty categories, outside of all groups; also to a hidden second axis, whose series stay above the others.
+        const far = all.filter(q => q === p || (p.x.hidden && !q.scatter)).flatMap(q => q.curves).flatMap(c => c.points.map(b => b[0]))
+        const count = Math.max(c.count, Math.min(20000, Math.ceil(most(far) - (between ? 0.5 : 0) - 1e-9) + 1)), added = Array.from({ length: count - c.count }, (_, i) => [c.count + i, ''])
         c.levels = c.levels?.map(groups => [...groups, ...added])
         c.count = count
         p.xs = { ...c, min: 0, max: c.count - 1, between, at: i => between ? (i + 0.5) / c.count : i / (c.count - 1) }
