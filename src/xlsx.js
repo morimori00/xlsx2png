@@ -2,6 +2,7 @@ import { readCellPictures } from './cellpictures.js'
 import { readCellFill } from './cellfill.js'
 import { readChart, uncached } from './chart.js'
 import { chartExFormulas, readChartEx } from './chartex.js'
+import { loadChartShapes } from './chartshapes.js'
 import { applyTint } from './color.js'
 import { applyRules, formulaTexts, readRules } from './conditional.js'
 import { readControls, readState } from './controls.js'
@@ -459,11 +460,17 @@ export async function readWorkbook(data) {
       const book = await makeBook(target, [...new Set(lists.map(s => s.range)), ...formulaTexts(rules), ...charts.flatMap(([, root]) => uncached(root)), ...newer.flatMap(([, parts]) => chartExFormulas(parts.chart)), ...sparklineTexts(sheet.sparklines)], rules.length > 0 || sheet.sparklines.length > 0, xml => readValues(xml, styles, strings, date1904))
       if (rules.length) applyRules(sheet, rules, book, target.name, warn)
       sheet.sparklines = fillSparklines(sheet.sparklines, book, target.name, warn)
+      const embed = async (list, targets) => { for (const s of list) if (s.picture) s.picture = await picture(targets.find(r => r.id === s.picture)?.path) }, inCharts = new Set()
       for (const [s, root, chart] of charts) {
-        const from = theme.pictures.length
+        let from = theme.pictures.length
         s.model = readChart(root, theme, ref => cellsOf(ref, book), warn)
-        const fills = theme.pictures.slice(from), targets = fills.length ? await relations(read, chart) : []
-        for (const f of fills) f.picture = await picture(targets.find(r => r.id === f.picture)?.path)
+        const fills = theme.pictures.slice(from), targets = fills.length || kid(root, 'userShapes') ? await relations(read, chart) : []
+        await embed(fills, targets)
+        from = theme.pictures.length
+        const inside = await loadChartShapes(root, targets, inCharts, { read, theme }).catch(() => warn('damaged shapes in a chart are not drawn'))
+        if (!inside) continue
+        s.kids = inside.shapes
+        await embed([...allShapes(s.kids), ...theme.pictures.slice(from)], await relations(read, inside.path))
       }
       for (const [s, parts] of newer) s.model = readChartEx(parts, theme, ref => cellsOf(ref, book), warn)
       sheet.pictures = theme.pictures.filter(f => typeof f.picture !== 'string')

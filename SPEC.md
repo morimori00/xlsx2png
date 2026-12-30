@@ -108,6 +108,8 @@ including the Japanese ids 27-36 and 50-58. An unsupported code falls back to Ge
   rectangles and ellipses are drawn directly.
 - `readChart(root, theme, lookup, warn)` -> model, `drawChart(ctx, model, w, h)`. Cached values are used; without a cache
   `lookup` reads the cells. Elements left out mean "off" in files of Excel 2007 and "on" in later ones.
+- `src/chartshapes.js`: shapes, text boxes and pictures inserted into a chart (`<c:userShapes>`) become the `kids` of its frame,
+  each with a `place` in fractions of the chart, and are drawn on top of it.
 - Axis limits follow Excel's rules: from zero unless the data spans less than 1/6 of its maximum, 5% headroom, steps
   of 1, 2 or 5.
 
