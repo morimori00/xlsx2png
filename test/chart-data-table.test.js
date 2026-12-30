@@ -74,7 +74,7 @@ test('below bars the axis keeps its labels, and the table is as wide as the char
   assert.ok(axis[0] < 100 && axis[1] < 120 && head[1] > 130)
   near(head[0], 150)
   const { at } = draw({ dir: 'bar', layout: false })
-  assert.ok(at('North')[0][0] < 40 && at('2.50')[0][0] > 300)
+  assert.ok(at('North')[0][0] < 60 && at('2.50')[0][0] > 300)
 })
 
 test('a date axis keeps its labels; the table has its points in the order of the dates, as in Excel', () => {

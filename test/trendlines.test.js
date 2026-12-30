@@ -65,11 +65,11 @@ test('bad input', () => {
 })
 
 /** A chart whose plot fills 200 x 100 px; gives the box of the red trendline, and the model. */
-const chart = (type, trend, { legend = '', before = '', scaling = '<scaling><min val="0"/><max val="10"/></scaling>' } = {}) => {
+const chart = (type, trend, { legend = '', before = '', scaling = '<scaling><min val="0"/><max val="10"/></scaling>', more = '' } = {}) => {
   const cache = values => `<numRef><numCache><ptCount val="${values.length}"/>${values.map((v, i) => `<pt idx="${i}"><v>${v}</v></pt>`).join('')}</numCache></numRef>`
   const model = readChart(parseXml(`<chartSpace><spPr><noFill/><ln><noFill/></ln></spPr><chart><autoTitleDeleted val="1"/><plotArea><layout><manualLayout><layoutTarget val="inner"/><x val="0"/><y val="0"/><w val="1"/><h val="1"/></manualLayout></layout>
     <${type}>${before}<ser><idx val="0"/><tx><v>S</v></tx><spPr><noFill/><ln><noFill/></ln></spPr><marker><symbol val="none"/></marker><trendline><spPr><ln w="9525"><solidFill><srgbClr val="FF0000"/></solidFill></ln></spPr>${trend}</trendline><val>${cache([2, 4, 6, 8])}</val></ser><axId val="1"/><axId val="2"/></${type}>
-    <catAx><axId val="1"/><axPos val="b"/><delete val="1"/></catAx><valAx><axId val="2"/><axPos val="l"/>${scaling}<delete val="1"/><crossBetween val="between"/></valAx></plotArea>${legend}</chart></chartSpace>`), theme, () => null, () => {})
+    <catAx><axId val="1"/><axPos val="b"/><delete val="1"/></catAx><valAx><axId val="2"/><axPos val="l"/>${scaling}<delete val="1"/><crossBetween val="between"/></valAx>${more}</plotArea>${legend}</chart></chartSpace>`), theme, () => null, () => {})
   const ctx = createCanvas(200, 100).getContext('2d')
   drawChart(ctx, model, 200, 100)
   const { data } = ctx.getImageData(0, 0, 200, 100), xs = [], ys = []
@@ -84,6 +84,12 @@ test('columns, lines and areas have trendlines, from the middle of the first cat
 test('forecasts add categories and make room on the value axis', () => {
   isBox(chart('lineChart', '<trendlineType val="linear"/><forward val="1"/>').box, [20, 0, 180, 80])
   assert.ok(chart('lineChart', '<trendlineType val="linear"/><forward val="4"/>', { scaling: '' }).box[1] > 0)
+})
+test('a forecast keeps a second, hidden category axis in step', () => {
+  const second = '<lineChart><ser><idx val="1"/><marker><symbol val="none"/></marker><spPr><ln w="9525"><solidFill><srgbClr val="FF0000"/></solidFill></ln></spPr><val><numLit><ptCount val="2"/><pt idx="0"><v>1</v></pt><pt idx="1"><v>9</v></pt></numLit></val></ser><axId val="3"/><axId val="4"/></lineChart>'
+  const more = second + '<catAx><axId val="3"/><axPos val="b"/><delete val="1"/></catAx><valAx><axId val="4"/><axPos val="r"/><delete val="1"/><crossBetween val="between"/></valAx>'
+  const white = '<trendlineType val="movingAvg"/><period val="9"/></trendline><trendline><spPr><ln><noFill/></ln></spPr><trendlineType val="linear"/><forward val="4"/>'
+  isBox(chart('barChart', white, { more }).box.filter((_, i) => !(i % 2)), [12, 37]) // the first two of eight categories
 })
 test('an endless forecast is drawn in reasonable time', () => {
   const start = performance.now()
