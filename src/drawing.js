@@ -6,6 +6,7 @@ import { shapeLineHeight } from './fonts.js'
 import { flatten, readFreeform } from './freeform.js'
 import { calculate, outline } from './outline.js'
 import { drawShadows, readShadows } from './shadow.js'
+import { drawSlicer } from './slicer.js'
 import { cssFont, drawLines, UNITS } from './text.js'
 import { drawVertical, readTurn, turnBox, verticalLength } from './vertical.js'
 import { isOn, kid, kids, number } from './xml.js'
@@ -92,8 +93,9 @@ export function readShape(node, theme, groupFill) {
   const shadows = readShadows(props, kid(kid(node, 'style'), 'effectRef'), theme)
   const common = { shadows, flipH: isOn(xfrm?.attrs.flipH), flipV: isOn(xfrm?.attrs.flipV), rotation: number(xfrm?.attrs.rot, 0) / 60000, xfrm }
   if (node.name === 'graphicFrame') {
-    const data = kid(kid(node, 'graphic'), 'graphicData'), chart = kid(data, 'chart'), diagram = kid(data, 'relIds')
+    const data = kid(kid(node, 'graphic'), 'graphicData'), chart = kid(data, 'chart'), diagram = kid(data, 'relIds'), slicer = kid(data, 'slicer')
     if (diagram) return { ...common, kind: 'diagram', diagram: diagram.attrs.dm }
+    if (slicer) return { ...common, kind: 'slicer', slicer: slicer.attrs.name }
     return chart && { ...common, kind: 'chart', chart: chart.attrs.id, uri: data.attrs.uri }
   }
   if (node.name === 'grpSp') {
@@ -193,6 +195,7 @@ export function stroke(ctx, { line, lineWidth, dash }) {
 
 /** `group`: the group around the shape whose fill it can have, with the transform of that group. */
 export function drawShape(ctx, s, x, y, w, h, group) {
+  if (s.kind === 'slicer') [x, y, w, h] = [Math.round(x), Math.round(y), Math.round(x + w) - Math.round(x), Math.round(y + h) - Math.round(y)]
   // The cell anchor of a shape turned by about 90 degrees holds the turned box; inside a group it is the unturned one.
   if (!s.box && Math.abs(Math.sin(s.rotation * Math.PI / 180)) > Math.SQRT1_2) [x, y, w, h] = [x + (w - h) / 2, y + (h - w) / 2, h, w]
   ctx.save()
@@ -206,6 +209,7 @@ export function drawShape(ctx, s, x, y, w, h, group) {
     drawShadows(ctx, s, w, h, true)
   }
   else if (s.kind === 'chart') { if (s.model) (s.model.draw ?? drawChart)(ctx, s.model, w, h) }
+  else if (s.kind === 'slicer') { if (s.model) drawSlicer(ctx, s.model, w, h) }
   else if (s.kind === 'line') drawConnector(ctx, s, w, h)
   else if (s.kind === 'diagram') drawDiagram(ctx, s, w, h)
   else {
