@@ -1,3 +1,4 @@
+import { drawCellPicture } from './cellpictures.js'
 import { repeat, stretches, stretchLines, wraps } from './align.js'
 import { angledHeight, angleOf, drawAngled, fillLeaning, layoutAngled, leaningBoxes, leanOf } from './angle.js'
 import { fillPainter } from './cellfill.js'
@@ -201,6 +202,7 @@ export function renderSheet(sheet, createCanvas, scale) {
 
   // The cells next to a leaning one lie below it, whatever their order.
   for (const own of [false, true]) for (const box of leaning) if (box.lean.own === own) fillLeaning(ctx, box, paintFill)
+  for (const box of boxes) if (box.picture) drawCellPicture(ctx, box.picture, box)
   for (const { bar, x, y, w, h } of boxes) if (bar) drawBar(ctx, bar, x, y, w, h)
   for (const { icon, x, y, w, h, style: { font, align } } of boxes) {
     if (!icon) continue
