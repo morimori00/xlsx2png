@@ -128,7 +128,12 @@ function readStyles(root, theme) {
     return style && style !== 'none' ? { style, color: color(kid(s, 'color')) ?? '#000000' } : null
   }
   const readBorder = b => ({ left: readSide(b, 'left', 'start'), right: readSide(b, 'right', 'end'), top: readSide(b, 'top'), bottom: readSide(b, 'bottom') })
-  const borders = kids(kid(root, 'borders'), 'border').map(readBorder)
+  const borders = kids(kid(root, 'borders'), 'border').map(b => {
+    const border = readBorder(b), diagonal = readSide(b, 'diagonal')
+    if (diagonal && isOn(b.attrs.diagonalUp)) border.up = diagonal
+    if (diagonal && isOn(b.attrs.diagonalDown)) border.down = diagonal
+    return border
+  })
   const codes = { ...builtinFormats }
   for (const { attrs } of kids(kid(root, 'numFmts'), 'numFmt')) codes[attrs.numFmtId] = attrs.formatCode
 
@@ -244,7 +249,7 @@ function styleTable(table, cells, rowInfo, plain) {
   for (let r = a.r; r <= last; r++) if (!isOn(rowInfo.get(r)?.hidden)) rows.push(r)
   paintTable(table, rows, a.c, b.c, (r, c, { font, fill, border }) => {
     const cell = existing.get(r * 16384 + c), own = cell?.style ?? { ...plain, fill: null, border: {} }
-    const style = { ...own, font: { ...own.font }, fill: own.fill ?? fill ?? null, border: {} }
+    const style = { ...own, font: { ...own.font }, fill: own.fill ?? fill ?? null, border: { ...own.border } }
     for (const key in font) if (own.font[key] === plain.font[key]) style.font[key] = font[key]
     for (const side of ['left', 'right', 'top', 'bottom']) style.border[side] = own.border[side] ?? border[side] ?? null
     if (cell) cell.style = style

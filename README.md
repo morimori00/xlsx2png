@@ -75,7 +75,7 @@ Rectangles, rounded rectangles, ellipses, lines, arrows and text boxes with thei
 
 ### Cells
 
-Number and date formats, fonts, fills, borders, alignment, indents, merged cells, wrapping, column widths and row heights, hidden rows and columns, gridlines, theme colours. [cells.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/cells.xlsx)
+Number and date formats, fonts, fills, borders (diagonal ones too), alignment, indents, merged cells, wrapping, column widths and row heights, hidden rows and columns, gridlines, theme colours. [cells.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/cells.xlsx)
 
 ![Number formats, fonts, borders, fills and merged cells](https://raw.githubusercontent.com/morimori00/xlsx2png/main/docs/samples/cells.png)
 

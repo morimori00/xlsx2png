@@ -41,7 +41,7 @@ Sheet = {
 style = {
   font: { name, size /* pt */, bold, italic, underline, strike, color /* '#rrggbb' */ },
   fill: '#rrggbb' | null,
-  border: { left, right, top, bottom },  // each { style, color } | null; style = the OOXML name
+  border: { left, right, top, bottom, up?, down? },  // each { style, color } | null; style = the OOXML name; up, down: diagonals
   align: { h, v, wrap, indent }          // OOXML names; h defaults to 'general', v to 'bottom'
 }
 ```
@@ -79,7 +79,7 @@ including the Japanese ids 27-36 and 50-58. An unsupported code falls back to Ge
 - Unwrapped text overflows into empty neighbours as in Excel and is clipped by non-empty ones; numbers that do
   not fit are rounded (General), squeezed a little (substitute fonts are often wider), then become `###`. Wrapped text breaks on spaces, between CJK characters and on `\n`; auto-height rows grow.
 - Merges are drawn as one box, with the border taken from the outer cells.
-- Borders: hair/thin 1px, medium 2px, thick 3px, double, dashed and dotted variants.
+- Borders: hair/thin 1px, medium 2px, thick 3px, double, dashed and dotted variants. Diagonal ones cross the whole merge.
 - Append sensible CJK-capable fallbacks to the font family; quote and escape the font name.
 
 - Shapes are drawn last: rect, roundRect, ellipse, straight lines with triangle arrowheads, and their text (runs,

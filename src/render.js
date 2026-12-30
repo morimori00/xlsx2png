@@ -123,6 +123,7 @@ export function renderSheet(sheet, createCanvas, scale) {
     drawIcon(ctx, icon, x + 2, align.v === 'top' ? y + 2 : align.v === 'bottom' ? y + h - size - 2 : y + (h - size) / 2, size)
   }
   for (const t of texts) drawText(ctx, t)
+  for (const box of boxes) drawDiagonals(ctx, box)
   drawBorders(ctx, cells, { X, Y, rows, cols, mergeAt })
   for (const s of sheet.shapes ?? []) {
     const at = ({ c, dx, r, dy }) => [X[c] + Math.min(dx, cols[c] ?? 0), Y[r] + Math.min(dy, rows[r] ?? 0)]
@@ -196,6 +197,30 @@ function drawText(ctx, { x, y, w, boxH, h, lines, indent, inner, left, right, ty
     drawLines(ctx, font, h === 'left' ? tx : h === 'right' ? tx - tw : tx - tw / 2, base, tw)
     ty += line
   }
+  ctx.restore()
+}
+
+/** Lines from corner to corner of a cell or merge; both have the same style. */
+function drawDiagonals(ctx, { x, y, w, h, style: { border: { up, down } } }) {
+  if (!up && !down) return
+  const { style, color } = up ?? down, double = style === 'double', length = Math.hypot(w, h)
+  ctx.save()
+  ctx.beginPath()
+  ctx.rect(x, y, w + 1, h + 1)
+  ctx.clip()
+  ctx.strokeStyle = color
+  ctx.lineWidth = double ? 1 : thickness(style)
+  ctx.setLineDash(dashes(style) ?? [])
+  ctx.beginPath()
+  for (const [line, from, to] of [[down, y, y + h], [up, y + h, y]]) {
+    if (!line) continue
+    for (const side of double ? [-1, 1] : [0]) {
+      const dx = side * (from - to) / length + 0.5, dy = side * w / length + 0.5
+      ctx.moveTo(x + dx, from + dy)
+      ctx.lineTo(x + w + dx, to + dy)
+    }
+  }
+  ctx.stroke()
   ctx.restore()
 }
 
