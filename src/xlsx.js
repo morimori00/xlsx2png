@@ -1,3 +1,4 @@
+import { readCellFill } from './cellfill.js'
 import { readChart, uncached } from './chart.js'
 import { applyTint } from './color.js'
 import { applyRules, formulaTexts, readRules } from './conditional.js'
@@ -115,14 +116,7 @@ function readStyles(root, theme) {
     underline: !!kid(f, 'u') && kid(f, 'u').attrs.val !== 'none', color: color(kid(f, 'color')) ?? '#000000'
   }))
   if (!fonts.length) fonts.push({ name: 'Calibri', size: 11, bold: false, italic: false, strike: false, underline: false, color: '#000000' })
-  const fills = kids(kid(root, 'fills'), 'fill').map(f => {
-    const pattern = kid(f, 'patternFill')
-    if (!pattern) return color(kid(kid(kid(f, 'gradientFill'), 'stop'), 'color'))
-    const type = pattern.attrs.patternType ?? 'none'
-    if (type === 'none') return null
-    const fg = color(kid(pattern, 'fgColor')), bg = color(kid(pattern, 'bgColor'))
-    return type === 'solid' ? fg : bg ?? fg
-  })
+  const fills = kids(kid(root, 'fills'), 'fill').map(f => readCellFill(f, color))
   const readSide = (b, ...names) => {
     const s = names.map(n => kid(b, n)).find(Boolean), style = s?.attrs.style
     return style && style !== 'none' ? { style, color: color(kid(s, 'color')) ?? '#000000' } : null
@@ -155,15 +149,13 @@ function readStyles(root, theme) {
   }
   /** The part of a cell style that a conditional format or table style changes; `inner` are the lines between the cells of a table. */
   const readDxf = node => {
-    const f = kid(node, 'font'), pattern = kid(kid(node, 'fill'), 'patternFill'), font = {}, border = {}
+    const f = kid(node, 'font'), font = {}, border = {}
     for (const [key, tag] of [['bold', 'b'], ['italic', 'i'], ['strike', 'strike']]) if (kid(f, tag)) font[key] = flag(f, tag)
     if (kid(f, 'u')) font.underline = kid(f, 'u').attrs.val !== 'none'
     if (color(kid(f, 'color'))) font.color = color(kid(f, 'color'))
     for (const [side, line] of Object.entries(readBorder(kid(node, 'border')))) if (line) border[side] = line
-    // Unlike in cells, a solid fill has its colour in bgColor here.
-    const fill = pattern && pattern.attrs.patternType !== 'none' ? color(kid(pattern, 'bgColor')) ?? color(kid(pattern, 'fgColor')) : null
     const inner = { vertical: readSide(kid(node, 'border'), 'vertical'), horizontal: readSide(kid(node, 'border'), 'horizontal') }
-    return { font, border, inner, fill: fill ?? undefined, code: kid(node, 'numFmt')?.attrs.formatCode }
+    return { font, border, inner, fill: readCellFill(kid(node, 'fill'), color, true) ?? undefined, code: kid(node, 'numFmt')?.attrs.formatCode }
   }
   const dxfs = kids(kid(root, 'dxfs'), 'dxf').map(readDxf), named = customStyles(root, dxfs)
   return { xfs, digitWidth: digitWidth(fonts[0]), color, readDxf, dxfs, tableStyle: name => named.get(name) ?? builtinStyle(name, color) }
