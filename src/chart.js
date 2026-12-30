@@ -1,5 +1,6 @@
 import { seriesColor } from './color.js'
 import { baseFont, drawTextBox, emu, layoutText, readFill, readFont, readLine, readText, stroke } from './drawing.js'
+import { drawErrorBars, errorSpans, readErrorBars } from './errorbars.js'
 import { lineHeight } from './fonts.js'
 import { formatValue, general } from './format.js'
 import { cssFont, wrap } from './text.js'
@@ -88,7 +89,8 @@ function readSeries(node, { type, theme, font, lookup, labels, date1904, vary, s
     cats: cats && { ...cats, text: shown(cats, date1904) }, values: vals.values.map(v => typeof v === 'number' ? v : null), codes: vals.codes,
     range: kids(kid(find(node, 'datalabelsRange'), 'dlblRangeCache'), 'pt').reduce((a, p) => { a[number(p.attrs.idx, 0)] = kid(p, 'v')?.text; return a }, {}),
     sizes: readData(kid(node, 'bubbleSize'), lookup)?.values, labels: readLabels(kid(node, 'dLbls'), theme, font, labels),
-    trends: kids(node, 'trendline').filter(t => val(t, 'trendlineType', 'linear') === 'linear').map(t => readLine(kid(kid(t, 'spPr'), 'ln'), theme, '#000000', 1))
+    trends: kids(node, 'trendline').filter(t => val(t, 'trendlineType', 'linear') === 'linear').map(t => readLine(kid(kid(t, 'spPr'), 'ln'), theme, '#000000', 1)),
+    errors: readErrorBars(node, type, theme, n => readData(n, lookup))
   }
 }
 
@@ -378,6 +380,11 @@ function drawPlot(ctx, m, groups, area, inner) {
     pair.groups.push(g)
     pair.swap ||= g.type === 'barChart' && g.horizontal
     g.spans = stack(g)
+    const share = g.grouping === 'percentStacked' ? i => 1 / (total(g, i) || 1) : undefined
+    g.errors = g.series.map((s, k) => s.errors.map(e => {
+      const xs = e.x && s.values.map((v, i) => v === null ? null : xValue(s, i))
+      return { ...e, spans: e.x ? errorSpans(e, xs, xs, pair.x.log > 1) : errorSpans(e, s.values, g.spans[k].map(span => span?.[1]), pair.y.log > 1, share) }
+    }))
   }
   const all = [...pairs.values()]
 
@@ -385,12 +392,14 @@ function drawPlot(ctx, m, groups, area, inner) {
     for (const p of all) {
       const lows = [], highs = [], [wide, tall] = [plot.r - plot.l, plot.b - plot.t], series = p.groups.flatMap(g => g.series)
       for (const g of p.groups) for (const spans of g.spans) for (const s of spans) if (s) { const from = /stacked/i.test(g.grouping) ? s[0] : s[1]; lows.push(Math.min(from, s[1])); highs.push(Math.max(from, s[1])) }
+      const reach = x => p.groups.flatMap(g => g.errors.flat()).filter(e => e.x === x).flatMap(e => e.spans).flatMap(span => span?.[1] ?? [])
+      for (const v of reach(false)) { lows.push(v); highs.push(v) }
       const least = a => a.reduce((x, y) => Math.min(x, y), Infinity), most = a => a.reduce((x, y) => Math.max(x, y), -Infinity)
       const percent = p.groups.every(g => g.grouping === 'percentStacked')
       p.ys = valueScale(percent ? { ...p.y, max: p.y.max ?? 1, min: p.y.min ?? (least(lows) < 0 ? -1 : 0) } : p.y, least(lows), most(highs), p.swap ? wide / 2.5 : tall)
       p.yCode = p.y.code ?? (percent ? '0%' : series.find(s => s.codes.length)?.codes[0] ?? 'General')
       if (p.scatter) {
-        const xs = series.flatMap(s => s.values.map((_, i) => xValue(s, i))).filter(v => v !== null)
+        const xs = series.flatMap(s => s.values.map((_, i) => xValue(s, i))).filter(v => v !== null).concat(reach(true))
         p.xs = valueScale(p.x, least(xs), most(xs), wide / 2.5)
         p.xCode = p.x.code ?? series[0]?.cats?.codes[0] ?? 'General'
       } else {
@@ -487,10 +496,16 @@ function drawPlot(ctx, m, groups, area, inner) {
     ctx.beginPath()
     ctx.rect(plot.l - 6, plot.t - 6, plot.r - plot.l + 12, plot.b - plot.t + 12)
     ctx.clip()
-    if (g.type === 'barChart') drawBars(ctx, g, p, point, labels)
-    else if (g.type === 'areaChart') drawAreas(ctx, g, p, point, labels)
-    else if (p.scatter) drawPoints(ctx, g, p, point, labels, Math.min(plot.r - plot.l, plot.b - plot.t))
-    else drawSeriesLines(ctx, g, p, point, labels, m.blanks)
+    /** Error bars of series k; `across(i)` is the place of a point on the category axis. */
+    const errors = (k, across) => drawErrorBars(ctx, g.errors[k], (e, i, v) => {
+      if (e.x) return point(p.xs.at(v), g.series[k].values[i])
+      const t = across(i)
+      return t === null ? null : point(t, v)
+    }, e => e.x ? p.xs : p.ys, e => e.x !== p.swap)
+    if (g.type === 'barChart') drawBars(ctx, g, p, point, labels, errors)
+    else if (g.type === 'areaChart') drawAreas(ctx, g, p, point, labels, errors)
+    else if (p.scatter) drawPoints(ctx, g, p, point, labels, errors, Math.min(plot.r - plot.l, plot.b - plot.t))
+    else drawSeriesLines(ctx, g, p, point, labels, errors, m.blanks)
     ctx.restore()
   }
 
@@ -527,13 +542,14 @@ function drawPlot(ctx, m, groups, area, inner) {
 
 const labelOf = (s, i) => s.labels?.items?.has(i) ? s.labels.items.get(i) : s.labels
 
-function drawBars(ctx, g, p, point, labels) {
+function drawBars(ctx, g, p, point, labels, errors) {
   const stacked = /stacked/i.test(g.grouping), n = stacked ? 1 : g.series.length, overlap = Math.min(0.999, g.overlap), slot = 1 / p.xs.count
   const width = slot / (n - (n - 1) * overlap + g.gap), base = p.ys.min > 0 ? p.ys.min : p.ys.max < 0 ? p.ys.max : 0
+  const start = (k, at) => at * slot + width * g.gap / 2 + (stacked ? 0 : k * width * (1 - overlap))
   g.series.forEach((s, k) => g.spans[k].forEach((span, i) => {
     const at = p.xs.slot(i)
     if (!span || at === null) return
-    const from = at * slot + width * g.gap / 2 + (stacked ? 0 : k * width * (1 - overlap))
+    const from = start(k, at)
     const [x1, y1] = point(from, stacked ? span[0] : base), [x2, y2] = point(from + width, span[1]), style = s.color(i)
     ctx.beginPath()
     ctx.rect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1))
@@ -549,9 +565,12 @@ function drawBars(ctx, g, p, point, labels) {
       else labels.push([l, text, x2 + (where === 'inEnd' ? -4 : 4) * sign, y, (where === 'inEnd') === sign > 0 ? 'right' : 'left'])
     } else labels.push([l, text, (x1 + x2) / 2, where === 'ctr' ? (y1 + y2) / 2 : where === 'inBase' ? y1 - half * sign : y2 + (where === 'inEnd' ? half : -half) * sign])
   }))
+  g.series.forEach((s, k) => errors(k, i => p.xs.slot(i) === null ? null : start(k, p.xs.slot(i)) + width / 2))
 }
 
-function drawAreas(ctx, g, p, point, labels) {
+const middle = p => i => p.xs.slot(i) === null ? null : p.xs.at(p.xs.slot(i))
+
+function drawAreas(ctx, g, p, point, labels, errors) {
   const base = p.ys.min > 0 ? p.ys.min : 0, stacked = /stacked/i.test(g.grouping)
   g.series.forEach((s, k) => {
     const spots = g.spans[k].map((span, i) => [p.xs.slot(i), span ?? [base, base]]).filter(([at]) => at !== null).sort((a, b) => a[0] - b[0])
@@ -567,6 +586,7 @@ function drawAreas(ctx, g, p, point, labels) {
       if (text && v !== null && at !== null) labels.push([l, text, ...point(p.xs.at(at), (g.spans[k][i][1] + (stacked ? g.spans[k][i][0] : base)) / 2)])
     })
   })
+  g.series.forEach((s, k) => errors(k, middle(p)))
 }
 
 const beside = (l, text, [x, y], gap) => {
@@ -605,7 +625,7 @@ function drawTrends(ctx, s, pairs, toPoint) {
   for (const t of s.trends) { ctx.beginPath(); trace(ctx, [xs.reduce((a, b) => Math.min(a, b)), xs.reduce((a, b) => Math.max(a, b))].map(x => toPoint(x, my + slope * (x - mx))), false); stroke(ctx, t) }
 }
 
-function drawSeriesLines(ctx, g, p, point, labels, blanks) {
+function drawSeriesLines(ctx, g, p, point, labels, errors, blanks) {
   const tops = g.series.map((s, k) => g.spans[k].map((span, i) => {
     const at = p.xs.slot(i)
     return at === null || (s.values[i] === null && blanks !== 'zero') ? null : point(p.xs.at(at), span?.[1] ?? 0)
@@ -632,6 +652,7 @@ function drawSeriesLines(ctx, g, p, point, labels, blanks) {
   g.series.forEach((s, k) => {
     const spots = tops[k].map((at, i) => [at, i])
     if (p.x.kind === 'dateAx') spots.sort((a, b) => (p.xs.slot(a[1]) ?? 0) - (p.xs.slot(b[1]) ?? 0))
+    errors(k, middle(p))
     drawLine(ctx, s, spots, labels, blanks === 'span')
     drawTrends(ctx, s, s.values.flatMap((v, i) => v === null || p.xs.slot(i) === null ? [] : [[p.xs.slot(i), v]]), (x, y) => point(p.xs.at(x), y))
   })
@@ -640,9 +661,10 @@ function drawSeriesLines(ctx, g, p, point, labels, blanks) {
 /** x of a scatter point: its position when the file has no usable x values. */
 const xValue = (s, i) => !s.cats || s.cats.values.every(v => typeof v !== 'number') ? i + 1 : typeof s.cats.values[i] === 'number' ? s.cats.values[i] : null
 
-function drawPoints(ctx, g, p, point, labels, size) {
+function drawPoints(ctx, g, p, point, labels, errors, size) {
   const biggest = Math.sqrt(g.series.flatMap(s => s.sizes ?? []).reduce((most, v) => Math.max(most, Math.abs(+v) || 0), 1e-9))
-  for (const s of g.series) {
+  for (const [k, s] of g.series.entries()) {
+    errors(k, i => xValue(s, i) === null ? null : p.xs.at(xValue(s, i)))
     const spots = s.values.map((v, i) => { const x = xValue(s, i); return [v === null || x === null ? null : point(p.xs.at(x), v), i] })
     if (g.type !== 'bubbleChart') {
       drawLine(ctx, s, spots, labels, false)
