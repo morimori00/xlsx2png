@@ -150,3 +150,19 @@ test('reads the controls of a workbook', async () => {
   const drops = shapes.filter(s => s.control === 'drop').map(s => s.items[s.sel - 1])
   assert.deepEqual(drops, ['Cherry', undefined, 'Banana', 'Lemon', '2026/3/1', 'Apple'])
 })
+
+test('damaged parts and very large lists do not stop the sheet', async () => {
+  const warn = console.warn, start = performance.now()
+  console.warn = () => {}
+  try {
+    assert.deepEqual((await read(vml('Checkbox'), { props: 'objectType="CheckBox">< ' })).shapes, [])
+  } finally { console.warn = warn }
+  const deep = '<b>'.repeat(3000) + 'x' + '</b>'.repeat(3000)
+  assert.equal((await read(vml('Button', { text: `<div>${deep}</div>` }))).shapes[0].control, 'button')
+  const many = Array.from({ length: 3000 }, (_, i) => vml('List', { id: 2000 + i, more: `<x:FmlaRange>$A$1:$A$2000</x:FmlaRange><x:Sel>1</x:Sel>`, anchor: '1,0,0,0,3,0,900,0' })).join('')
+  const { shapes } = await read(many + vml('Drop', { more: `<x:FmlaRange>${'A'.repeat(3e5)}</x:FmlaRange>` }), { cells: column(Array.from({ length: 2000 }, (_, i) => `item ${i} ${'long '.repeat(50)}`)) })
+  assert.equal(shapes[0].items, shapes[1].items)
+  const ctx = createCanvas(300, 20000).getContext('2d')
+  for (const s of shapes) drawShape(ctx, s, 0, 0, 200, 20000)
+  assert.ok(performance.now() - start < 20000)
+})

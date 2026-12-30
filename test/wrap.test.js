@@ -42,3 +42,20 @@ test('cells use the same places to break', () => {
   assert.deepEqual(wrap(ctx, '12月25日(金)', 50), ['12月25日', '(金)'])
   assert.deepEqual(wrap(ctx, 'a state-of-it', 45), ['a state-', 'of-it'])
 })
+
+test('long texts are measured in linear time, also on a line without an end', () => {
+  for (const [text, width] of [['漢'.repeat(20000), Infinity], ['ab '.repeat(7000), Infinity], ['漢'.repeat(20000), 5000], ['a'.repeat(20000), 30]]) {
+    let measured = 0
+    const counting = { measureText: t => { measured += t.length; return { width: [...t].reduce((w, ch) => w + (ch > '\u2fff' ? 10 : 5), 0) } } }
+    const lines = wrap(counting, text, width)
+    assert.equal(lines.join('').replaceAll(' ', ''), text.replaceAll(' ', ''))
+    assert.ok(measured < text.length * 40, `${measured} characters measured for ${text.length}`)
+  }
+})
+
+test('the end of a broken word stays whole if it fits, although a part of it does not', () => {
+  // As joined emoji and Arabic letters do: "xyz" is narrower than "xy".
+  const joining = { measureText: t => ({ width: t.replaceAll('xyz', 'x').length * 10 }) }
+  assert.deepEqual(wrap(joining, 'abcxyz', 30), ['abc', 'xyz'])
+  assert.deepEqual(wrap(joining, 'abcxyz', 15), ['a', 'b', 'c', 'xyz'])
+})

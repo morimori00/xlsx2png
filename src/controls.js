@@ -21,14 +21,15 @@ const cssColor = (value, fallback) => {
 
 /** Paragraphs for drawTextBox from the HTML in a VML text box: a <div> for each, with runs in <font>. */
 function readHtml(box, theme) {
-  const runs = (node, font) => {
+  const runs = (node, font, depth = 0) => {
+    if (depth > 50) return []
     const { face, size, color } = node.attrs, own = { ...font }
     if (face) theme.fonts.add(own.name = face)
     if (size !== undefined) own.size = clamp(number(size, 160) / 20, 1, 409)
     if (color) own.color = cssColor(color, font.color)
     const key = { b: 'bold', i: 'italic', u: 'underline', s: 'strike' }[node.name]
     if (key) own[key] = true
-    return [{ text: node.text.replace(/[ \t\r\n]+/g, ' '), font: own }, ...node.kids.flatMap(k => runs(k, own))]
+    return [{ text: node.text.replace(/[ \t\r\n]+/g, ' '), font: own }, ...node.kids.flatMap(k => runs(k, own, depth + 1))]
   }
   return kids(box, 'div').flatMap(div => {
     const align = /text-align:\s*(center|right)/.exec(div.attrs.style)?.[1] ?? 'left', lines = [[]]
@@ -43,20 +44,26 @@ function readHtml(box, theme) {
   })
 }
 
+/** The settings of a control: { attrs, items, selected }, from <formControlPr> or, in older files, the ClientData in the VML. */
+export function readState(node, attrs = node.attrs, items = kids(kid(node, 'itemLst'), 'item').map(k => k.attrs.val ?? '')) {
+  const own = Object.fromEntries(Object.entries(attrs).map(([k, v]) => [k.toLowerCase(), v]))
+  return { attrs: own, items, selected: /^(multi|extend)/i.test(own.seltype) ? new Set((own.multisel ?? '').split(',').map(Number)) : null }
+}
+
 /**
  * Form controls, and the preview pictures of ActiveX controls and embedded objects, by shape number. `xml` is the VML
- * part, `states` the <formControlPr> by shape number, which files since Excel 2010 have and which then count.
+ * part, `states` the results of readState by shape number, which files since Excel 2010 have and which then count.
  */
 export function readControls(root, states, theme) {
   const found = new Map()
-  const visit = node => {
+  const visit = (node, depth = 0) => {
     for (const shape of node.kids) {
       const { attrs } = shape, data = kid(shape, 'ClientData')
-      if (shape.name === 'group') visit(shape)
+      if (shape.name === 'group' && depth < 50) visit(shape, depth + 1)
       if (!data || /visibility:\s*hidden/.test(attrs.style)) continue
       const id = /_s(\d+)$/.exec(attrs.spid ?? attrs.id)?.[1] ?? `?${found.size}`
-      const own = Object.fromEntries(data.kids.map(k => [k.name.toLowerCase(), k.text.trim() || '1'])), stored = states.get(id)
-      const state = stored ? Object.fromEntries(Object.entries(stored.attrs).map(([k, v]) => [k.toLowerCase(), v])) : own
+      const own = Object.fromEntries(data.kids.map(k => [k.name.toLowerCase(), k.text.trim() || '1']))
+      const { attrs: state, items, selected } = states.get(id) ?? readState(data, own, kids(data, 'ListItem').map(k => k.text))
       const control = (state.objecttype ?? data.attrs.ObjectType ?? '').toLowerCase(), preview = kid(shape, 'imagedata')?.attrs.relid
       const [c, dx, r, dy, c2, dx2, r2, dy2] = (own.anchor ?? '').split(',').map(v => clamp(Math.trunc(number(v, 0)), 0, 1048575))
       const place = dy2 === undefined ? {} : { from: { c: Math.min(c, 16383), dx, r, dy }, to: { c: Math.min(c2, 16383), dx: dx2, r: r2, dy: dy2 } }
@@ -69,9 +76,7 @@ export function readControls(root, states, theme) {
         ...place, kind: 'control', rotation: 0, control, flat: on(state.nothreed) || on(state.nothreed2),
         checked: { checked: 1, mixed: 2 }[state.checked?.toLowerCase()] ?? number(state.checked, 0),
         sel: number(state.sel, 0), val: number(state.val, 0), min: number(state.min, 0), max: number(state.max, 100),
-        selected: /^(multi|extend)/i.test(state.seltype) ? (state.multisel ?? '').split(',').map(Number) : null,
-        dx: clamp(number(state.dx, 16), 0, 100), horizontal: on(state.horiz), bare: /^simple$/i.test(state.dropstyle), range: state.fmlarange,
-        items: stored ? kids(kid(stored, 'itemLst'), 'item').map(k => k.attrs.val ?? '') : kids(data, 'ListItem').map(k => k.text),
+        dx: clamp(number(state.dx, 16), 0, 100), horizontal: on(state.horiz), bare: /^simple$/i.test(state.dropstyle), range: state.fmlarange?.slice(0, 1000), items, selected,
         fill: shown(attrs.filled) ? cssColor(attrs.fillcolor, '#ffffff') : null, line: shown(attrs.stroked) ? cssColor(attrs.strokecolor, '#000000') : null,
         text: readHtml(kid(shape, 'textbox'), theme), valign: { center: 'center', bottom: 'bottom' }[own.textvalign?.toLowerCase()] ?? 'top'
       })
@@ -138,13 +143,18 @@ function scrollBar(ctx, x, y, w, h, horizontal, at, size = 0) {
   }
 }
 
+const MAX_ROWS = 20000
+const rows = new WeakMap() // canvas: rows of lists drawn on it
 /** One line of a list in a box of the given height. */
-function listText(ctx, text, color, x, y, h) {
+function listText(ctx, text, color, x, y, h, w) {
+  const n = (rows.get(ctx.canvas) ?? 0) + 1
+  rows.set(ctx.canvas, n)
+  if (n > MAX_ROWS) return
   ctx.font = cssFont(LIST_FONT)
   ctx.textAlign = 'left'
   ctx.fillStyle = color
   const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } = ctx.measureText('0')
-  ctx.fillText(text.replace(/\s/g, ' '), x, y + (h - ascent - descent) / 2 + ascent)
+  ctx.fillText(text.slice(0, clamp(Math.ceil(w), 100, 2000)).replace(/\s/g, ' '), x, y + (h - ascent - descent) / 2 + ascent)
 }
 
 const DRAW = {
@@ -208,7 +218,7 @@ const DRAW = {
     const side = Math.max(0, Math.min(h - 2, w - 2)), edge = s.flat ? 1 : 2
     if (!s.bare) {
       rect(ctx, '#ffffff', 0, 0, w, h)
-      listText(ctx, s.items[s.sel - 1] ?? '', '#000000', edge + 3, 0, h)
+      listText(ctx, s.items[s.sel - 1] ?? '', '#000000', edge + 3, 0, h, w)
       if (s.flat) frame(ctx, '#828790', '#828790', 0, 0, w, h)
       else sunken(ctx, 0, 0, w, h)
     }
@@ -223,9 +233,9 @@ const DRAW = {
     ctx.rect(edge, edge, Math.max(0, right - 1 - edge), h)
     ctx.clip()
     for (const [i, item] of s.items.slice(top, top + shown).entries()) {
-      const y = edge + 1 + i * ROW, chosen = s.selected ? s.selected.includes(top + i + 1) : s.sel === top + i + 1
+      const y = edge + 1 + i * ROW, chosen = s.selected ? s.selected.has(top + i + 1) : s.sel === top + i + 1
       if (chosen) rect(ctx, SELECTED, edge, y, w, ROW)
-      listText(ctx, item, chosen ? '#ffffff' : '#000000', edge + 3, y, ROW)
+      listText(ctx, item, chosen ? '#ffffff' : '#000000', edge + 3, y, ROW, w)
     }
     ctx.restore()
     scrollBar(ctx, right, edge, bar, h - 2 * edge, false, hidden > 0 ? top / hidden : null, shown / s.items.length)
