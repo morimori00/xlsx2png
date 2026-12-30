@@ -45,16 +45,17 @@ function readStyle(name, { root, color, readDxf }) {
   const own = kids(all, 'slicerStyle').find(s => s.attrs.name === name)
   if (!own) return builtinStyle(name, color)
   const find = (elements, tag, dxfs, type) => {
-    const node = kids(dxfs, 'dxf')[kids(elements, tag).find(e => e.attrs.type === type)?.attrs.dxfId]
+    const node = kids(dxfs, 'dxf')[number(kids(elements, tag).find(e => e.attrs.type === type)?.attrs.dxfId, -1)]
     if (!node) return {}
     const dxf = readDxf(node), font = kid(node, 'font'), face = kid(font, 'name')?.attrs.val, size = number(kid(font, 'sz')?.attrs.val), gradient = kid(kid(node, 'fill'), 'gradientFill')
     const stops = kids(gradient, 'stop').map(s => [clamp(number(s.attrs.position, 0), 0, 1), color(kid(s, 'color')) ?? '#ffffff'])
     return { ...dxf, font: { ...dxf.font, ...(face && { name: face }), ...(size && { size: clamp(size, 1, 409) }) }, ...(stops.length && { stops, down: number(gradient.attrs.degree, 0) === 90 }) }
   }
   const base = kids(kid(root, 'tableStyles'), 'tableStyle').find(s => s.attrs.name === name), frame = find(base, 'tableStyleElement', kid(root, 'dxfs'), 'wholeTable')
-  const over = el => ({ ...el, font: { ...frame.font, ...el.font } })
+  // As in Excel for Mac, buttons have the font and the lines of the frame where they do not say, and the header its font and lower line.
+  const over = (el, border = frame.border) => ({ ...el, font: { ...frame.font, ...el.font }, border: { ...border, ...el.border } })
   return {
-    frame, header: over(find(base, 'tableStyleElement', kid(root, 'dxfs'), 'headerRow')),
+    frame, header: over(find(base, 'tableStyleElement', kid(root, 'dxfs'), 'headerRow'), frame.border?.bottom && { bottom: frame.border.bottom }),
     buttons: STATES.map(type => over(find(kid(own, 'slicerStyleElements'), 'slicerStyleElement', extension(root, 'dxfs'), type)))
   }
 }
@@ -86,13 +87,15 @@ function readFilter(column, date1904) {
   if (!filters) return null
   const wanted = new Set(kids(filters, 'filter').map(f => (f.attrs.val ?? '').trim().toLowerCase())), dates = kids(filters, 'dateGroupItem').map(d => d.attrs)
   const units = ['year', 'month', 'day', 'hour', 'minute', 'second']
-  return (value, text) => {
+  const test = (value, text) => {
     if (text === BLANK) return isOn(filters.attrs.blank)
     if (wanted.has(text.toLowerCase()) || wanted.has(String(value).toLowerCase())) return true
     if (!dates.length || typeof value !== 'number' || Math.abs(value) > 3e6) return false
     const [, y, mo, d, h, mi, s] = /^(\d+)-(\d+)-(\d+)T(\d+):(\d+):(\d+)/.exec(new Date(Math.round((value - 25569 + (date1904 ? 1462 : 0)) * 86400) * 1000).toISOString()) ?? []
     return dates.some(a => units.every((u, i) => a[u] === undefined || +a[u] === +[y, mo, d, h, mi, s][i]))
   }
+  test.cost = 1 + dates.length / 10
+  return test
 }
 
 /** Items of a table column: { text, on, empty }. They are not stored, so they come from its cells and filters. */
@@ -105,9 +108,9 @@ function tableItems({ root, map, codes }, { column, sortOrder, customListSort = 
     return [value, text]
   }
   const own = filters.find(([c]) => c === at)?.[1], others = filters.filter(([c]) => c !== at), items = new Map()
-  const last = area.r2 - number(root.attrs.totalsRowCount, 0)
+  const cost = 1 + filters.reduce((sum, [, test]) => sum + test.cost, 0), last = area.r2 - number(root.attrs.totalsRowCount, 0)
   for (let r = area.r + number(root.attrs.headerRowCount, 1); r <= last && budget.cells > 0; r++) {
-    budget.cells -= 1 + others.length
+    budget.cells -= cost
     const [value, text] = cell(r, at), key = text.toLowerCase()
     if (!items.has(key)) items.set(key, { value, text, on: !own || own(value, text), empty: true })
     const item = items.get(key)
@@ -142,19 +145,19 @@ function olapItems(olap, level) {
 
 /**
  * Gives the slicers among the shapes their model. `sheetParts` and `bookParts` are relationships, `read` gives the text of a part,
- * `findTable` a table by id with the values of its sheet, and `styles` is the result of readStyles.
+ * `findTable` a table by id with the values of its sheet, and `styles` is the result of readStyles. Damaged parts are left out.
  */
-export async function loadSlicers(shapes, { sheetParts, bookParts, read, findTable, styles, date1904, unescape }) {
-  const load = async (parts, type) => (await Promise.all(parts.filter(p => p.type === type).map(p => read(p.path)))).filter(Boolean).map(xml => parseXml(xml))
+export async function loadSlicers(shapes, { sheetParts, bookParts, read, warn, findTable, styles, date1904, unescape }) {
+  const load = async (parts, type) => (await Promise.all(parts.filter(p => p.type === type).map(p => read(p.path).then(xml => xml && parseXml(xml)).catch(() => warn(`${p.path} is damaged and was left out`))))).filter(Boolean)
   const views = new Map((await load(sheetParts, 'slicer')).flatMap(root => kids(root, 'slicer')).map(s => [s.attrs.name, s.attrs]))
   const caches = new Map((await load(bookParts, 'slicerCache')).map(c => [c.attrs.name, c])), items = new Map(), looks = new Map()
-  const budget = { cells: 5e6, buttons: 1e5 } // far more than real workbooks need, but it ends hostile ones
+  const budget = { cells: 2e6, buttons: 2e4 } // far more than real workbooks need, but it ends hostile ones
   let pivots
   const readItems = async (cache, level) => {
     const data = kid(cache, 'data'), tabular = kid(data, 'tabular'), olap = kid(data, 'olap'), table = extension(cache, 'tableSlicerCache')?.attrs
     let list = [], cross
     if (table) {
-      const found = await findTable(table.tableId)
+      const found = await findTable(table.tableId).catch(() => warn('the table of a slicer is damaged'))
       if (found) list = tableItems(found, table, date1904, budget)
       cross = table.crossFilter
     } else if (tabular) {
@@ -176,10 +179,14 @@ export async function loadSlicers(shapes, { sheetParts, bookParts, read, findTab
     const view = views.get(s.slicer)
     if (!view) continue
     const key = `${view.level ?? 0} ${view.cache}`
-    if (!items.has(key)) items.set(key, await readItems(caches.get(view.cache), view.level))
+    if (!items.has(key)) {
+      const list = budget.cells > 0 ? await readItems(caches.get(view.cache), view.level) : []
+      budget.cells -= list.length
+      items.set(key, { items: list, filtered: list.some(i => !i.on) })
+    }
     if (!looks.has(view.style)) looks.set(view.style, readStyle(view.style, styles))
     s.model = {
-      caption: isOn(view.showCaption ?? '1') ? unescape(view.caption ?? view.name) : null, items: items.get(key), style: looks.get(view.style), font: styles.font, budget,
+      caption: isOn(view.showCaption ?? '1') ? unescape(view.caption ?? view.name) : null, ...items.get(key), style: looks.get(view.style), font: styles.font, budget,
       columns: clamp(Math.trunc(number(view.columnCount, 1)), 1, 20000), first: clamp(Math.trunc(number(view.startItem, 0)), 0, 1e6),
       rowHeight: clamp(Math.trunc(number(view.rowHeight, 241300) / 9525), 4, 1000)
     }
@@ -191,10 +198,12 @@ export async function loadSlicers(shapes, { sheetParts, bookParts, read, findTab
 // Distances in px, as measured in pictures of Excel for Windows at 100%.
 const MARGIN = 9, GAP = 3, BAR = 17
 
+const thick = line => line ? { medium: 2, thick: 3 }[line.style] ?? 1 : 0
+
 /** Fills a box and draws its border inside; one that is equal on all sides may have round corners. */
 function drawBox(ctx, { fill, stops, down, border = {} }, x, y, w, h, radius = 0) {
   if (w <= 0 || h <= 0) return
-  const { left, right, top, bottom } = border, thick = line => line ? { medium: 2, thick: 3 }[line.style] ?? 1 : 0, t = left && right && top && bottom ? thick(top) : 0
+  const { left, right, top, bottom } = border, t = left && right && top && bottom ? thick(top) : 0
   if (stops) {
     fill = down ? ctx.createLinearGradient(0, y, 0, y + h) : ctx.createLinearGradient(x, 0, x + w, 0)
     for (const [at, color] of stops) fill.addColorStop(at, color)
@@ -216,7 +225,7 @@ function drawBox(ctx, { fill, stops, down, border = {} }, x, y, w, h, radius = 0
 /** One line of text in the middle of a height, cut with "..." where it is wider than `room`. */
 function drawLabel(ctx, font, text, x, y, h, room) {
   ctx.font = cssFont(font)
-  text = text.slice(0, 1000).replace(/\s+/g, ' ')
+  text = text.slice(0, clamp(Math.ceil(room), 1, 1000)).replace(/\s+/g, ' ')
   const fits = s => ctx.measureText(s).width <= room
   if (!fits(text)) {
     let low = 0, high = text.length
@@ -247,7 +256,7 @@ function drawIcons(ctx, x, y, filtered) {
   ctx.stroke()
 }
 
-export function drawSlicer(ctx, { caption, items, style, font, columns, first, rowHeight, budget }, w, h) {
+export function drawSlicer(ctx, { caption, items, filtered, style, font, columns, first, rowHeight, budget }, w, h) {
   const { frame, header, buttons } = style, pen = el => ({ ...font, color: '#000000', ...el.font }), inner = w - 2 * MARGIN
   ctx.beginPath()
   ctx.rect(0, 0, w, h)
@@ -257,9 +266,11 @@ export function drawSlicer(ctx, { caption, items, style, font, columns, first, r
   let top = MARGIN
   if (caption !== null) {
     const f = pen(header), height = Math.round(shapeLineHeight(f)) + 8
-    drawBox(ctx, header, MARGIN, 1, inner, height + 1)
+    const { left, right, top: upper } = frame.border ?? {}, filled = header.fill || header.stops // as wide as the frame, or else a line between the margins
+    if (filled) drawBox(ctx, header, thick(left), thick(upper), w - thick(left) - thick(right), height + 2 - thick(upper))
+    else drawBox(ctx, header, MARGIN, 1, inner, height + 1)
     drawLabel(ctx, f, caption, MARGIN, 1, height, w - 72)
-    drawIcons(ctx, w - 59, Math.round((height - 14) / 2), items.some(i => !i.on))
+    drawIcons(ctx, w - 59, Math.round((height - 14) / 2), filtered)
     top = height + 6
   }
 
@@ -273,8 +284,8 @@ export function drawSlicer(ctx, { caption, items, style, font, columns, first, r
   ctx.beginPath()
   ctx.rect(0, top, w, height)
   ctx.clip()
-  const shown = items.slice(start * columns, start * columns + Math.min(budget.buttons, Math.ceil(height / pitch) * columns))
-  budget.buttons -= shown.length
+  const shown = items.slice(start * columns, start * columns + Math.max(0, Math.min(Math.floor(budget.buttons), Math.ceil(height / pitch) * columns)))
+  for (const { text } of shown) budget.buttons -= 1 + Math.min(text.length, width) / 100
   shown.forEach(({ text, on, empty }, i) => {
     const look = buttons[(on ? 0 : 1) + (empty ? 2 : 0)], x = MARGIN + (i % columns) * (width + GAP), y = top + Math.floor(i / columns) * pitch
     drawBox(ctx, look, x, y, width, rowHeight, 2)

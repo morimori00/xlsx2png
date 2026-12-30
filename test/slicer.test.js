@@ -99,6 +99,8 @@ test('styles of the workbook: fonts, fills, gradients and the default style', as
   assert.deepEqual([style.header.font.size, style.header.font.color, style.header.fill, style.frame.fill], [14, '#ffffff', '#1f4e79', '#fff2cc'])
   assert.deepEqual(style.buttons.map(b => b.font.color), ['#000000', '#7f7f7f', '#000000', '#a6a6a6'])
   assert.deepEqual([style.buttons[0].stops, style.buttons[0].down], [[[0, '#70ad47'], [1, '#ffffff']], true])
+  // Lines that a button does not have come from the frame, as in Excel for Mac.
+  assert.deepEqual(style.buttons.map(b => ['top', 'bottom'].map(side => b.border[side].style).join()), ['thin,thin', 'medium,medium', 'medium,medium', 'medium,medium'])
   const styles = ext('<slicerStyles defaultSlicerStyle="SlicerStyleDark2"/>')
   assert.equal((await slicer({ styles })).model.style.frame.border.left.color, '#ed7d31')
 })
@@ -111,4 +113,16 @@ test('bad input: missing parts, wild numbers and unknown styles', async () => {
   assert.equal(draw({ ...bad, model: undefined }, 9, 9)(1, 1), '#000000')
   const long = await slicer({ rows: list('a'), table: 'totalsRowCount="1"' })
   assert.deepEqual(long.model.items, [])
+})
+
+test('damaged parts are left out, and many large slicers end', async () => {
+  assert.equal((await slicer({ rows: list('a'), cache: '<data><' })).model.items.length, 0)
+  assert.equal((await slicer({ pivot: '<pivotCacheDefinition><', cache: '<data><tabular pivotCacheId="1"><items><i x="0"/></items></tabular></data>' })).model.items.length, 0)
+  const styles = '<dxfs><dxf/></dxfs><tableStyles><tableStyle name="M"><tableStyleElement type="wholeTable" dxfId="length"/></tableStyle></tableStyles>' + ext('<slicerStyles><slicerStyle name="M"/></slicerStyles>')
+  assert.equal((await slicer({ rows: list('a'), view: 'style="M"', styles })).model.items.length, 1)
+  const { model } = await slicer({ rows: list(...Array.from({ length: 3000 }, (_, i) => `${i} ${'long '.repeat(300)}`)), view: 'columnCount="30" rowHeight="1"' }), start = performance.now()
+  const ctx = createCanvas(2000, 2000).getContext('2d')
+  for (let i = 0; i < 1000; i++) drawShape(ctx, { kind: 'slicer', rotation: 0, model }, 0, 0, 2000, 2000)
+  assert.ok(model.budget.buttons < 1)
+  assert.ok(performance.now() - start < 20000)
 })
