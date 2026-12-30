@@ -3,6 +3,7 @@ import { applyTint } from './color.js'
 import { applyRules, formulaTexts, readRules } from './conditional.js'
 import { allShapes, readDrawing, readTheme } from './drawing.js'
 import { digitWidth } from './fonts.js'
+import { builtinPivotStyle, paintPivot, readPivot } from './pivot.js'
 import { builtinStyle, customStyles, paintTable, readTable } from './table.js'
 import { builtinFormats, formatColor, formatValue, general } from './format.js'
 import { CellError, parseRange } from './formula.js'
@@ -163,10 +164,11 @@ function readStyles(root, theme) {
     // Unlike in cells, a solid fill has its colour in bgColor here.
     const fill = pattern && pattern.attrs.patternType !== 'none' ? color(kid(pattern, 'bgColor')) ?? color(kid(pattern, 'fgColor')) : null
     const inner = { vertical: readSide(kid(node, 'border'), 'vertical'), horizontal: readSide(kid(node, 'border'), 'horizontal') }
-    return { font, border, inner, fill: fill ?? undefined, code: kid(node, 'numFmt')?.attrs.formatCode }
+    const none = (kid(node, 'border')?.kids ?? []).filter(s => (s.attrs.style ?? 'none') === 'none').map(s => s.name) // <vertical/>: no line there
+    return { font, border, inner, none, fill: fill ?? undefined, code: kid(node, 'numFmt')?.attrs.formatCode }
   }
   const dxfs = kids(kid(root, 'dxfs'), 'dxf').map(readDxf), named = customStyles(root, dxfs)
-  return { xfs, digitWidth: digitWidth(fonts[0]), color, readDxf, dxfs, tableStyle: name => named.get(name) ?? builtinStyle(name, color) }
+  return { xfs, digitWidth: digitWidth(fonts[0]), color, readDxf, dxfs, tableStyle: name => named.get(name) ?? builtinStyle(name, color) ?? builtinPivotStyle(name, color) }
 }
 
 // ---- Sheet ----
@@ -244,12 +246,13 @@ function readSheet(xml, { xfs, digitWidth }, strings, date1904, shapes, tables) 
 
 /** Puts a table style behind the formatting of the cells: what differs from the default style of the workbook stays. */
 function styleTable(table, cells, rowInfo, plain) {
-  const [a, b] = (table.ref ?? '').split(':').map(parseRef), rows = [], existing = new Map(cells.map(cell => [cell.r * 16384 + cell.c, cell]))
+  const [a, b] = table.area ?? (table.ref ?? '').split(':').map(parseRef), rows = [], existing = new Map(cells.map(cell => [cell.r * 16384 + cell.c, cell]))
   if (!a || !b) return
   // ponytail: a table this long cannot be drawn anyway, and must not use up the memory
   const last = Math.min(b.r, a.r + 1e6 / (b.c - a.c + 1))
   for (let r = a.r; r <= last; r++) if (!isOn(rowInfo.get(r)?.hidden)) rows.push(r)
-  paintTable(table, rows, a.c, b.c, (r, c, { font, fill, border }) => {
+  const paint = table.layers ? paintPivot : paintTable
+  paint(table, rows, a.c, b.c, (r, c, { font, fill, border }) => {
     const cell = existing.get(r * 16384 + c), own = cell?.style ?? { ...plain, fill: null, border: {} }
     const style = { ...own, font: { ...own.font }, fill: own.fill ?? fill ?? null, border: { ...own.border } }
     for (const key in font) if (own.font[key] === plain.font[key]) style.font[key] = font[key]
@@ -352,7 +355,8 @@ export async function readWorkbook(data) {
       }
 
       const tables = (await Promise.all(related.filter(r => r.type === 'table').map(r => read(r.path)))).flatMap(xml => xml ? readTable(parseXml(xml), styles.tableStyle) ?? [] : [])
-      const sheet = readSheet(sheetXml, styles, strings, date1904, shapes, tables), rules = readRules(sheet.root, styles.dxfs, styles.color, styles.readDxf)
+      const pivots = (await Promise.all(related.filter(r => r.type === 'pivotTable').map(r => read(r.path)))).flatMap(xml => xml ? readPivot(parseXml(xml), styles.tableStyle) : [])
+      const sheet = readSheet(sheetXml, styles, strings, date1904, shapes, [...tables, ...pivots]), rules = readRules(sheet.root, styles.dxfs, styles.color, styles.readDxf)
       delete sheet.root
       const book = await makeBook(target, [...formulaTexts(rules), ...charts.flatMap(([, root]) => uncached(root))], rules.length > 0, xml => readValues(xml, styles, strings, date1904))
       if (rules.length) applyRules(sheet, rules, book, target.name, warn)
