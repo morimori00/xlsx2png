@@ -1,6 +1,7 @@
 import { drawBar, drawIcon } from './conditional.js'
 import { drawShape } from './drawing.js'
-import { lineHeight } from './fonts.js'
+import { drawButton } from './filter.js'
+import { lineHeight, SCRIPTS } from './fonts.js'
 import { drawSparkline } from './sparkline.js'
 import { cssFont, drawLines, px, wrap } from './text.js'
 
@@ -142,6 +143,10 @@ export function renderSheet(sheet, createCanvas, scale) {
   for (const t of texts) drawText(ctx, t)
   for (const box of boxes) drawDiagonals(ctx, box)
   drawBorders(ctx, cells, { X, Y, rows, cols, mergeAt })
+  for (const button of sheet.filters ?? []) {
+    const { r, c } = button, m = mergeAt(r, c), top = Y[m?.r ?? r]
+    if (rows[r] && cols[c]) drawButton(ctx, button, X[c], top, cols[c], Y[(m?.r2 ?? r) + 1] - top)
+  }
   for (const s of sheet.shapes ?? []) {
     const at = ({ c, dx, r, dy }) => [X[c] + Math.min(dx, cols[c] ?? 0), Y[r] + Math.min(dy, rows[r] ?? 0)]
     const [x, y] = at(s.from)
@@ -221,15 +226,19 @@ function drawText(ctx, { x, y, w, boxH, h, lines, indent, inner, left, right, ty
   ctx.beginPath()
   ctx.rect(left, y, right - left, boxH)
   ctx.clip()
-  ctx.font = cssFont(font)
+  const plain = { ...font, script: undefined }, height = lineHeight(plain)
+  ctx.font = cssFont(plain)
   ctx.fillStyle = font.color
   ctx.textAlign = h
   const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } = ctx.measureText('0')
+  // Superscript and subscript leave the baseline of the full size; the extra room for superscript is above it.
+  const shift = font.script ? (font.script === 'superscript' ? line - height : 0) - SCRIPTS[font.script].rise * px(plain) : 0
+  ctx.font = cssFont(font)
   const tx = h === 'left' ? x + PAD + indent : h === 'right' ? x + w - PAD - indent : x + w / 2 + 0.5
   let ty = align.v === 'top' ? y + 1 : align.v === 'bottom' ? y + boxH - total : y + (boxH - total) / 2
   if (total > boxH && lines.length > 1) ty = y + 1 // keep the first line readable when the row is too low
   for (const text of lines) {
-    const base = ty + (line - ascent - descent) / 2 + ascent
+    const base = ty + (height - ascent - descent) / 2 + ascent + shift
     if (type === 'n') ctx.fillText(text, tx, base, inner)
     else ctx.fillText(text, tx, base)
     const full = ctx.measureText(text).width, tw = type === 'n' ? Math.min(inner, full) : full

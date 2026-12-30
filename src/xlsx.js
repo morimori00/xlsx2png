@@ -2,6 +2,7 @@ import { readChart, uncached } from './chart.js'
 import { applyTint } from './color.js'
 import { applyRules, formulaTexts, readRules } from './conditional.js'
 import { allShapes, readDrawing, readTheme } from './drawing.js'
+import { readFilter } from './filter.js'
 import { digitWidth } from './fonts.js'
 import { builtinStyle, customStyles, paintTable, readTable } from './table.js'
 import { fillSparklines, readSparklines, sparklineTexts } from './sparkline.js'
@@ -113,7 +114,8 @@ function readStyles(root, theme) {
   const fonts = kids(kid(root, 'fonts'), 'font').map(f => ({
     name: kid(f, 'name')?.attrs.val ?? 'Calibri', size: Math.min(409, number(kid(f, 'sz')?.attrs.val, 11)) || 11,
     bold: flag(f, 'b'), italic: flag(f, 'i'), strike: flag(f, 'strike'),
-    underline: !!kid(f, 'u') && kid(f, 'u').attrs.val !== 'none', color: color(kid(f, 'color')) ?? '#000000'
+    underline: !!kid(f, 'u') && kid(f, 'u').attrs.val !== 'none', color: color(kid(f, 'color')) ?? '#000000',
+    ...(/^(super|sub)script$/.test(kid(f, 'vertAlign')?.attrs.val) && { script: kid(f, 'vertAlign').attrs.val })
   }))
   if (!fonts.length) fonts.push({ name: 'Calibri', size: 11, bold: false, italic: false, strike: false, underline: false, color: '#000000' })
   const fills = kids(kid(root, 'fills'), 'fill').map(f => {
@@ -356,8 +358,10 @@ export async function readWorkbook(data) {
         }
       }
 
-      const tables = (await Promise.all(related.filter(r => r.type === 'table').map(r => read(r.path)))).flatMap(xml => xml ? readTable(parseXml(xml), styles.tableStyle) ?? [] : [])
+      const tableRoots = (await Promise.all(related.filter(r => r.type === 'table').map(r => read(r.path)))).flatMap(xml => xml ? parseXml(xml) : [])
+      const tables = tableRoots.flatMap(root => readTable(root, styles.tableStyle) ?? [])
       const sheet = readSheet(sheetXml, styles, strings, date1904, shapes, tables), rules = readRules(sheet.root, styles.dxfs, styles.color, styles.readDxf)
+      sheet.filters = [sheet.root, ...tableRoots].flatMap(root => readFilter(root, sheet.rows, sheet.cols))
       delete sheet.root
       const book = await makeBook(target, [...formulaTexts(rules), ...charts.flatMap(([, root]) => uncached(root)), ...sparklineTexts(sheet.sparklines)], rules.length > 0 || sheet.sparklines.length > 0, xml => readValues(xml, styles, strings, date1904))
       if (rules.length) applyRules(sheet, rules, book, target.name, warn)
@@ -390,22 +394,24 @@ export async function readWorkbook(data) {
   }
 }
 
-/** { values, codes } of the cells a chart reference such as Sheet1!$B$2:$B$9 names, or null. */
+/** { values, codes, cols } of the cells a chart reference such as Sheet1!$B$2:$B$9 names, or null; cols is the width of a single block. */
 function cellsOf(ref, book) {
   const values = [], codes = []
+  let cols = 1
   for (const part of ref.replace(/^\(|\)$/g, '').match(/(?:'(?:[^']|'')*'|[^,'])+/g) ?? []) {
     const [, sheet = '', cells] = /^(?:(.*)!)?(.*)$/s.exec(part), area = parseRange(cells)
     if (!area) { const formula = book.names.get(cells.toLowerCase()); if (formula && formula !== ref && parseRange(formula.split('!').at(-1))) return cellsOf(formula, book); continue }
     const data = book.values(sheet.replace(/^'|'$/g, '').replaceAll("''", "'"))
     if (!data) continue
+    cols = values.length ? 1 : Math.min(area.c2, Math.max(data.cols - 1, area.c)) - area.c + 1
     for (let r = area.r; r <= Math.min(area.r2, Math.max(data.rows - 1, area.r)); r++) {
       for (let c = area.c; c <= Math.min(area.c2, Math.max(data.cols - 1, area.c)); c++) {
-        if (values.length >= 1e5) return { values, codes }
+        if (values.length >= 1e5) return { values, codes, cols }
         const v = data.map.get(r * 16384 + c) ?? null
         values.push(v instanceof CellError ? null : v)
         codes.push(data.codes.get(r * 16384 + c) ?? 'General')
       }
     }
   }
-  return values.length ? { values, codes } : null
+  return values.length ? { values, codes, cols } : null
 }
