@@ -298,7 +298,7 @@ export function layoutText(ctx, text, inner, wrap = true) {
   }
   for (const line of lines) {
     line.font = line.fonts.reduce((a, b) => shapeLineHeight(b) > shapeLineHeight(a) ? b : a)
-    line.height = shapeLineHeight(line.font)
+    line.height = line.font.height ?? shapeLineHeight(line.font)
   }
   return lines
 }

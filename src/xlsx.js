@@ -6,6 +6,7 @@ import { digitWidth } from './fonts.js'
 import { builtinStyle, customStyles, paintTable, readTable } from './table.js'
 import { builtinFormats, formatColor, formatValue, general } from './format.js'
 import { CellError, parseRange } from './formula.js'
+import { readNotes } from './notes.js'
 import { flag, isOn, kid, kids, number, parseXml } from './xml.js'
 
 const MAX_PART = 256 * 1024 * 1024
@@ -178,7 +179,7 @@ function parseRef(ref) {
   return r >= 0 && r < 1048576 && c < 16384 ? { r, c } : null
 }
 
-function readSheet(xml, { xfs, digitWidth }, strings, date1904, shapes, tables) {
+function readSheet(xml, { xfs, digitWidth }, strings, date1904, shapes, tables, marks) {
   const cells = [], blockers = [], rowInfo = new Map()
   let row = -1
   const root = parseXml(xml, 'row', node => {
@@ -201,13 +202,13 @@ function readSheet(xml, { xfs, digitWidth }, strings, date1904, shapes, tables) 
   for (const table of tables) styleTable(table, cells, rowInfo, xfs[0].style)
 
   let lastRow = 0, lastCol = 0
-  for (const { r, c } of cells) { lastRow = Math.max(lastRow, r); lastCol = Math.max(lastCol, c) }
+  for (const { r, c } of [...cells, ...marks]) { lastRow = Math.max(lastRow, r); lastCol = Math.max(lastCol, c) }
   const merges = kids(kid(root, 'mergeCells'), 'mergeCell').flatMap(({ attrs }) => {
     const [a, b] = (attrs.ref ?? '').split(':').map(parseRef)
     if (!a || !b || a.r > lastRow || a.c > lastCol) return []
     return [{ r: Math.min(a.r, b.r), c: Math.min(a.c, b.c), r2: Math.max(a.r, b.r), c2: Math.max(a.c, b.c) }]
   })
-  if (cells.length) for (const m of merges) { lastRow = Math.max(lastRow, m.r2); lastCol = Math.max(lastCol, m.c2) }
+  if (cells.length || marks.length) for (const m of merges) { lastRow = Math.max(lastRow, m.r2); lastCol = Math.max(lastCol, m.c2) }
   const format = kid(root, 'sheetFormatPr')?.attrs ?? {}
   const width = w => Math.trunc((256 * w + Math.trunc(128 / digitWidth)) / 256 * digitWidth)
   // Without an explicit default, Excel rounds "8 digits + 5px padding" up to a multiple of 8 px.
@@ -237,7 +238,7 @@ function readSheet(xml, { xfs, digitWidth }, strings, date1904, shapes, tables) 
     autoRows.push(number(rowInfo.get(r)?.ht) === undefined && rows[r] > 0)
   }
   return {
-    root, cols: widths.slice(0, lastCol + 1), rows, autoRows, cells, merges, shapes, blockers: blockers.map(({ r, c }) => ({ r, c })), defaultCol: defaultWidth, plain: xfs[0].style,
+    root, cols: widths.slice(0, lastCol + 1), rows, autoRows, cells, merges, shapes, marks, blockers: blockers.map(({ r, c }) => ({ r, c })), defaultCol: defaultWidth, plain: xfs[0].style,
     showGrid: isOn(kid(kid(root, 'sheetViews'), 'sheetView')?.attrs.showGridLines ?? '1')
   }
 }
@@ -351,13 +352,17 @@ export async function readWorkbook(data) {
         }
       }
 
+      const texts = async type => (await Promise.all(related.filter(r => r.type === type).map(r => read(r.path).catch(() => null)))).filter(Boolean)
+      const { marks, boxes } = readNotes({ comments: await texts('comments'), threads: await texts('threadedComment'), drawings: await texts('vmlDrawing') },
+        { color: styles.color, plain: styles.xfs[0].style.font, unescape, parseRef, warn })
+      shapes.push(...boxes)
       const tables = (await Promise.all(related.filter(r => r.type === 'table').map(r => read(r.path)))).flatMap(xml => xml ? readTable(parseXml(xml), styles.tableStyle) ?? [] : [])
-      const sheet = readSheet(sheetXml, styles, strings, date1904, shapes, tables), rules = readRules(sheet.root, styles.dxfs, styles.color, styles.readDxf)
+      const sheet = readSheet(sheetXml, styles, strings, date1904, shapes, tables, marks), rules = readRules(sheet.root, styles.dxfs, styles.color, styles.readDxf)
       delete sheet.root
       const book = await makeBook(target, [...formulaTexts(rules), ...charts.flatMap(([, root]) => uncached(root))], rules.length > 0, xml => readValues(xml, styles, strings, date1904))
       if (rules.length) applyRules(sheet, rules, book, target.name, warn)
       for (const [s, root] of charts) s.model = readChart(root, theme, ref => cellsOf(ref, book), warn)
-      sheet.fonts = new Set([...sheet.cells.map(c => c.style.font.name), ...theme.fonts])
+      sheet.fonts = new Set([...sheet.cells.map(c => c.style.font.name), ...theme.fonts, ...boxes.flatMap(b => b.text.flatMap(p => p.runs.map(r => r.font.name)))])
       return sheet
     }
   }
