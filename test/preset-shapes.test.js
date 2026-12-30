@@ -1,15 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import { createCanvas } from '@napi-rs/canvas'
-import { drawShape, readDrawing, readTheme } from '../src/drawing.js'
+import { allShapes, drawShape, readDrawing, readTheme } from '../src/drawing.js'
+import presets from '../src/presets.js'
 import { readWorkbook } from '../src/xlsx.js'
 import { parseXml } from '../src/xml.js'
 
 /** Draws a red shape of w x h px, 100 px from the corner of the canvas, and tells whether a point given in fractions of the shape is red. */
-const draw = (kind, { w = 200, h = 100, adjust = {}, flip = '', text = '' } = {}) => {
+const draw = (kind, { w = 200, h = 100, adjust = {}, flip = '', text = '', size = 10 } = {}) => {
   const guides = Object.entries(adjust).map(([name, value]) => `<gd name="${name}" fmla="val ${value}"/>`).join('')
-  const body = text && `<txBody><bodyPr lIns="0" tIns="0" rIns="0" bIns="0" anchor="ctr"/><p><pPr algn="ctr"/><r><rPr sz="1000"><solidFill><srgbClr val="0000FF"/></solidFill></rPr><t>${text}</t></r></p></txBody>`
+  const body = text && `<txBody><bodyPr lIns="0" tIns="0" rIns="0" bIns="0" anchor="ctr"/><p><pPr algn="ctr"/><r><rPr sz="${size * 100}"><solidFill><srgbClr val="0000FF"/></solidFill></rPr><t>${text}</t></r></p></txBody>`
   const [shape] = readDrawing(parseXml(`<wsDr><twoCellAnchor><from/><to/><sp><spPr><xfrm ${flip}/><prstGeom prst="${kind}"><avLst>${guides}</avLst></prstGeom>
     <solidFill><srgbClr val="FF0000"/></solidFill></spPr>${body}</sp></twoCellAnchor></wsDr>`), readTheme(null))
   const canvas = createCanvas(w + 200, h + 200), ctx = canvas.getContext('2d')
@@ -17,13 +18,14 @@ const draw = (kind, { w = 200, h = 100, adjust = {}, flip = '', text = '' } = {}
   const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height)
   const pixel = (x, y) => data.subarray((y * canvas.width + x) * 4, (y * canvas.width + x) * 4 + 4)
   const red = (x, y) => { const [r, , , a] = pixel(Math.floor(100 + x * w), Math.floor(100 + y * h)); return r > 128 && a > 128 }
+  const blue = []
+  for (let y = 0; y < canvas.height; y++) for (let x = 0; x < canvas.width; x++) if (pixel(x, y)[2] > 200) blue.push([x, y])
   /** Middle of the blue text, in fractions of the shape. */
   const middle = () => {
-    const xs = [], ys = []
-    for (let y = 0; y < canvas.height; y++) for (let x = 0; x < canvas.width; x++) if (pixel(x, y)[2] > 200) { xs.push(x); ys.push(y) }
+    const xs = blue.map(p => p[0]), ys = blue.map(p => p[1])
     return [((Math.min(...xs) + Math.max(...xs)) / 2 - 100) / w, ((Math.min(...ys) + Math.max(...ys)) / 2 - 100) / h]
   }
-  return { red, middle }
+  return { red, blue, middle }
 }
 const check = (kind, inside, outside, options) => {
   const { red } = draw(kind, options)
@@ -78,6 +80,21 @@ test('text goes into the text box of the shape', () => {
   near(draw('homePlate', { text: 'HHH', flip: 'flipH="1"' }).middle(), [0.5625, 0.5])
 })
 
+// As drawn by Excel for Mac 16.94, see samples/flipped-text.xlsx.
+test('a vertical flip turns the text upside down, a horizontal one does not', () => {
+  // The bar of an L is at its bottom left: more blue below the middle, and left of it.
+  const L = (kind, flip) => { const { blue } = draw(kind, { text: 'L', size: 30, flip }), xs = blue.map(p => p[0]), ys = blue.map(p => p[1])
+    const lean = v => Math.sign(v.reduce((a, b) => a + b) / v.length - (Math.min(...v) + Math.max(...v)) / 2)
+    return [lean(xs), lean(ys)] }
+  for (const kind of ['rect', 'ellipse', 'roundRect', 'triangle']) {
+    for (const flip of ['', 'flipH="1"']) assert.deepEqual(L(kind, flip), [-1, 1], `${kind} ${flip}`)
+    for (const flip of ['flipV="1"', 'flipH="1" flipV="1"']) assert.deepEqual(L(kind, flip), [1, -1], `${kind} ${flip}`)
+  }
+  const near = (got, want) => got.forEach((v, i) => assert.ok(Math.abs(v - want[i]) < 0.06, `${got} is not near ${want}`))
+  near(draw('rtTriangle', { text: 'HHH', flip: 'flipV="1"' }).middle(), [1 / 3, 0.25])
+  near(draw('rtTriangle', { text: 'HHH', flip: 'flipH="1" flipV="1"' }).middle(), [2 / 3, 0.25])
+})
+
 test('bad adjustments and sizes do no harm; unknown shapes stay rectangles', () => {
   for (const kind of ['rightArrow', 'chevron', 'wedgeRectCallout', 'hexagon']) {
     for (const value of [-1e9, '9'.repeat(400), 'x']) draw(kind, { adjust: { adj: value, adj1: value, adj2: value } })
@@ -90,4 +107,15 @@ test('reads the shapes of a workbook', async () => {
   const { shapes } = await (await readWorkbook(await readFile(new URL('samples/preset-shapes.xlsx', import.meta.url)))).sheet(0)
   assert.equal(shapes.length, 30)
   assert.deepEqual(shapes.find(s => s.adjust.adj1 === 80000).adjust, { adj1: 80000, adj2: 30000 })
+})
+
+// Excel takes a workbook for damaged if a shape has only some of its adjustments.
+test('shapes in the samples have all of their adjustments, or none', async () => {
+  const folder = new URL('samples/', import.meta.url)
+  for (const file of (await readdir(folder)).filter(f => f.endsWith('.xlsx'))) {
+    for (const { kind, adjust } of allShapes((await (await readWorkbook(await readFile(new URL(file, folder)))).sheet(0)).shapes)) {
+      const names = presets.split('\n').find(line => line.startsWith(kind + '|'))?.split('|')[1].split(',').map(a => a.split(' ')[0])
+      if (names && Object.keys(adjust).length) assert.deepEqual(Object.keys(adjust), names, `${file}: ${kind}`)
+    }
+  }
 })

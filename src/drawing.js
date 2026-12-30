@@ -109,7 +109,7 @@ function readShape(node, theme, groupFill) {
   }
 }
 
-/** Gives the members of a group their box as fractions of the group's. A flipped group moves and flips them, but not their text. */
+/** Gives the members of a group their box as fractions of the group's. A flipped group moves and flips them. */
 function placeKids(members, { xfrm, flipH, flipV }) {
   const pair = (node, name, a, b) => { const p = kid(node, name)?.attrs; return [number(p?.[a], 0), number(p?.[b], 0)] }
   const [ox, oy] = pair(xfrm, 'chOff', 'x', 'y'), [ow, oh] = pair(xfrm, 'chExt', 'cx', 'cy')
@@ -221,11 +221,13 @@ export function drawShape(ctx, s, x, y, w, h) {
       ctx.restore()
     }
     for (const p of paths) if (p.stroke) { trace([p]); stroke(ctx, s) }
-    if (s.text.length && box) {
-      const [l, t, r, b] = box
+    if (s.text.length) {
+      const [l, t, r, b] = box ?? [0, 0, w, h]
       ctx.translate(s.flipH ? w - r : l, s.flipV ? h - b : t)
-      drawTextBox(ctx, s, r - l, b - t)
-    } else if (s.text.length) drawTextBox(ctx, s, w, h, s.kind === 'ellipse' ? [w * 0.1464, h * 0.1464] : [radius * 0.2929, radius * 0.2929])
+      // Excel turns the text of a vertically flipped shape upside down, and leaves it alone in a horizontally flipped one.
+      if (s.flipV) { ctx.translate(r - l, b - t); ctx.scale(-1, -1) }
+      drawTextBox(ctx, s, r - l, b - t, box ? [0, 0] : s.kind === 'ellipse' ? [w * 0.1464, h * 0.1464] : [radius * 0.2929, radius * 0.2929])
+    }
   }
   ctx.restore()
 }
