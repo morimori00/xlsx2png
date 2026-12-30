@@ -1,25 +1,47 @@
-# Publishes to npm when a tag such as v0.1.1 is pushed. No token: npm trusts this workflow (trusted publishing).
+# Publishes to npm when a new version in package.json reaches main, then tags it: npm version patch, git push.
+# Not started by a tag, as the daily task runs where tags cannot be pushed. A version that npm already has is left alone.
+# No token: npm trusts this workflow, by the name of this file (trusted publishing).
 name: Publish
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+    paths: [package.json]
 permissions:
-  contents: read
+  contents: write # for the tag
   id-token: write
+concurrency: publish
 jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v6
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
-      - name: The tag must match the version in package.json
-        run: test "$GITHUB_REF_NAME" = "v$(node -p 'require("./package.json").version')"
+      - name: Is this version new?
+        id: version
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          versions=$(npm view xlsx2png versions --json)
+          new=$(jq --arg v "$version" '[.] | flatten | index($v) == null' <<< "$versions")
+          echo "$version: new=$new"
+          { echo "tag=v$version"; echo "new=$new"; } >> "$GITHUB_OUTPUT"
       - name: Fonts for the tests, Japanese included
+        if: steps.version.outputs.new == 'true'
         run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends fonts-crosextra-carlito fonts-liberation fonts-noto-cjk
-      - run: npm ci
-      - run: npm test
-      - run: npm publish
+      - if: steps.version.outputs.new == 'true'
+        run: npm ci && npm test
+      - if: steps.version.outputs.new == 'true'
+        run: npm publish
+      # Also when npm has the version already, so that a re-run can make up for a tag that failed.
+      - name: Tag it, unless the tag was pushed along
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          tags=$(git ls-remote origin "refs/tags/$TAG")
+          if [ -z "$tags" ]; then gh api --silent "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA"; fi
