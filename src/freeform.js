@@ -1,7 +1,7 @@
 // Freeform shapes (custGeom, ECMA-376 Part 1, 20.1.9.8): reads what outline.js calculates, and finds the ends of open paths.
 import { isOn, kid, kids, number } from './xml.js'
 
-const COMMANDS = { moveTo: ['M', 1], lnTo: ['L', 1], quadBezTo: ['Q', 2], cubicBezTo: ['C', 3] }
+const COMMANDS = { __proto__: null, moveTo: ['M', 1], lnTo: ['L', 1], quadBezTo: ['Q', 2], cubicBezTo: ['C', 3] }
 const FILLS = ['none', 'darken', 'darkenLess', 'lighten', 'lightenLess']
 
 function readCommand(node) {
@@ -11,20 +11,19 @@ function readCommand(node) {
   return letter && points.length === count ? [[letter, ...points.flatMap(p => [p.attrs.x, p.attrs.y])]] : []
 }
 
-/** The definition of an <a:custGeom> for calculate(), or null without one. Office leaves out a path that does not start with a move. */
+/** The definition of an <a:custGeom> for calculate(), or null without one. Office leaves out a path that does not start, or go on after a close, with a move. */
 export function readFreeform(node) {
   if (!node) return null
   const guides = ['avLst', 'gdLst'].flatMap(list => kids(kid(node, list), 'gd')).map(({ attrs }) => [attrs.name, ...(attrs.fmla ?? '').trim().split(/\s+/)])
-  // The examples of the standard have a text box of 0 0 0 0; that is taken as none, which means the box of the shape.
-  const rect = kid(node, 'rect')?.attrs ?? {}, sides = [rect.l, rect.t, rect.r, rect.b], box = sides.every(v => !v || v === '0') ? null : sides
+  const rect = kid(node, 'rect')?.attrs ?? {}, sides = [rect.l, rect.t, rect.r, rect.b], box = sides.every(v => !v) ? null : sides.map(v => v ?? '0')
   const paths = kids(kid(node, 'pathLst'), 'path').map(({ attrs, kids }) => ({
     w: number(attrs.w), h: number(attrs.h), fill: FILLS.find(f => f === attrs.fill), stroke: isOn(attrs.stroke ?? '1'), commands: kids.flatMap(readCommand)
   }))
-  return { guides, box, paths: paths.filter(p => p.commands[0]?.[0] === 'M') }
+  return { guides, box, paths: paths.filter(({ commands }) => commands.length && commands.every(([letter], i) => letter === 'M' || i && commands[i - 1][0] !== 'Z')) }
 }
 
-/** Polylines along a traced path: [[x, y], ...], with `closed` where it is. */
-function flatten(trace) {
+/** Polylines along a traced path: [[x, y], ...], with `closed` where it is, or where its ends meet: Excel draws no arrowheads there. */
+export function flatten(trace) {
   const lines = []
   let line, count = 0
   const start = point => lines.push(line = [point])
@@ -42,48 +41,12 @@ function flatten(trace) {
   }
   trace({
     moveTo: (...p) => start(p), lineTo: (...p) => line.push(p), quadraticCurveTo: bezier, bezierCurveTo: bezier,
-    closePath() { line.closed = true; start(line[0]) },
+    closePath() { line.push(line[0]); start(line[0]) },
     ellipse(x, y, rx, ry, _, from, to) {
       const sweep = Math.min(2 * Math.PI, Math.max(-2 * Math.PI, to - from))
       curve(t => [x + rx * Math.cos(from + sweep * t), y + ry * Math.sin(from + sweep * t)])
     }
   })
+  for (const l of lines) l.closed = Math.hypot(l[0][0] - l.at(-1)[0], l[0][1] - l.at(-1)[1]) < 0.01
   return lines.filter(l => l.length > 1)
-}
-
-/** A polyline without its first d px. */
-function cut(points, d) {
-  for (let i = 1; i < points.length; i++) {
-    const [ax, ay] = points[i - 1], [bx, by] = points[i], length = Math.hypot(bx - ax, by - ay)
-    if (length > d) return [[ax + (bx - ax) * d / length, ay + (by - ay) * d / length], ...points.slice(i)]
-    d -= length
-  }
-  return points.slice(-1)
-}
-
-/**
- * Makes room for the arrowheads of a path: { trace(ctx) without the ends of its open parts, ends: [{ head, tip, base }] }.
- * An arrowhead is `size` px long, and points from its base on the path to its tip.
- */
-export function cutEnds(trace, head, tail, size) {
-  const ends = [], lines = flatten(trace).map(points => {
-    if (points.closed) return points
-    const length = points.reduce((sum, p, i) => sum + (i && Math.hypot(p[0] - points[i - 1][0], p[1] - points[i - 1][1])), 0), d = Math.min(size, length)
-    const without = (line, end, all) => {
-      if (!end || !length) return line
-      ends.push({ head: end, tip: all[0], base: cut(all, d)[0] })
-      return cut(line, d)
-    }
-    return without(without(points, head, points).toReversed(), tail, points.toReversed())
-  })
-  return {
-    ends,
-    trace: ctx => {
-      for (const points of lines) {
-        ctx.moveTo(...points[0])
-        for (const p of points.slice(1)) ctx.lineTo(...p)
-        if (points.closed) ctx.closePath()
-      }
-    }
-  }
 }

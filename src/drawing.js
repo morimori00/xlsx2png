@@ -1,9 +1,12 @@
+import { drawEnd, endSize, readEnd } from './arrowheads.js'
 import { drawChart } from './chart.js'
 import { shapeColor, themeColors } from './color.js'
 import { shapeLineHeight } from './fonts.js'
-import { cutEnds, readFreeform } from './freeform.js'
+import { flatten, readFreeform } from './freeform.js'
 import { calculate, outline } from './outline.js'
+import { drawShadows, readShadows } from './shadow.js'
 import { cssFont, drawLines, UNITS } from './text.js'
+import { drawVertical, readTurn, turnBox, verticalLength } from './vertical.js'
 import { isOn, kid, kids, number } from './xml.js'
 
 export const emu = (value, fallback = 0) => number(value, fallback) / 9525
@@ -16,6 +19,7 @@ export function readTheme(root) {
   const colors = themeColors(root), elements = kid(root, 'themeElements'), fonts = new Set()
   return {
     colors, fonts, lines: kids(kid(kid(elements, 'fmtScheme'), 'lnStyleLst'), 'ln').map(ln => emu(ln.attrs.w, 9525)),
+    effects: kids(kid(kid(elements, 'fmtScheme'), 'effectStyleLst'), 'effectStyle'),
     /** Font for "+mn-ea"-style names; `script` is 'lt' or 'ea'. */
     font(name, script) {
       if (name[0] === '+') {
@@ -83,7 +87,8 @@ const isHidden = node => node.kids.some(k => /^nv/.test(k.name) && isOn(kid(k, '
 function readShape(node, theme, groupFill) {
   if (isHidden(node)) return null
   const props = kid(node, node.name === 'grpSp' ? 'grpSpPr' : 'spPr'), xfrm = kid(props, 'xfrm') ?? kid(node, 'xfrm')
-  const common = { flipH: isOn(xfrm?.attrs.flipH), flipV: isOn(xfrm?.attrs.flipV), rotation: number(xfrm?.attrs.rot, 0) / 60000, xfrm }
+  const shadows = readShadows(props, kid(kid(node, 'style'), 'effectRef'), theme)
+  const common = { shadows, flipH: isOn(xfrm?.attrs.flipH), flipV: isOn(xfrm?.attrs.flipV), rotation: number(xfrm?.attrs.rot, 0) / 60000, xfrm }
   if (node.name === 'graphicFrame') {
     const data = kid(kid(node, 'graphic'), 'graphicData'), chart = kid(data, 'chart')
     return chart && { ...common, kind: 'chart', chart: chart.attrs.id, uri: data.attrs.uri }
@@ -94,23 +99,23 @@ function readShape(node, theme, groupFill) {
   }
   const style = kid(node, 'style'), geometry = kid(props, 'prstGeom'), freeform = readFreeform(kid(props, 'custGeom')), kind = geometry?.attrs.prst ?? 'rect'
   const styled = name => { const ref = kid(style, name); return number(ref?.attrs.idx, 0) > 0 ? shapeColor(ref, theme.colors) : null }
-  const ln = kid(props, 'ln'), end = name => (kid(ln, name)?.attrs.type ?? 'none') !== 'none'
+  const ln = kid(props, 'ln')
   const blip = kid(node, 'blipFill'), crop = kid(blip, 'srcRect')?.attrs ?? {}
   const body = kid(node, 'txBody'), box = kid(body, 'bodyPr')?.attrs ?? {}, fontRef = kid(style, 'fontRef')
   return {
-    ...common, freeform, kind: freeform ? 'freeform' : node.name === 'cxnSp' || /^line$|Connector\d$/.test(kind) ? 'line' : kind,
+    ...common, freeform, kind: freeform ? 'freeform' : node.name === 'cxnSp' || /^line$|Connector\d$/.test(kind) ? 'line' : kind, preset: kind,
     adjust: Object.fromEntries(kids(kid(geometry, 'avLst'), 'gd').map(({ attrs }) => [attrs.name, number(/^val (-?\d+)$/.exec(attrs.fmla)?.[1])])),
     picture: kid(blip, 'blip')?.attrs.embed, crop: ['l', 't', 'r', 'b'].map(k => clamp(number(crop[k], 0) / 100000, 0, 1)),
     radius: clamp(number(/^val (\d+)$/.exec(kid(kid(geometry, 'avLst'), 'gd')?.attrs.fmla)?.[1], 16667) / 100000, 0, 0.5),
     fill: readFill(props, theme, styled('fillRef'), groupFill), ...readLine(ln, theme, styled('lnRef'), theme.lines[number(kid(style, 'lnRef')?.attrs.idx, 0) - 1]),
-    head: end('headEnd'), tail: end('tailEnd'),
+    head: readEnd(kid(ln, 'headEnd')), tail: readEnd(kid(ln, 'tailEnd')),
     text: readText(body, theme, baseFont(theme, fontRef?.attrs.idx === 'major' ? 'mj' : 'mn', 18, shapeColor(fontRef, theme.colors) ?? '#000000')),
-    valign: { ctr: 'center', b: 'bottom' }[box.anchor] ?? 'top', wrap: box.wrap !== 'none', clip: box.vertOverflow === 'clip',
+    valign: { ctr: 'center', b: 'bottom' }[box.anchor] ?? 'top', wrap: box.wrap !== 'none', clip: box.vertOverflow === 'clip', turn: readTurn(box),
     inset: [emu(box.lIns, 91440), emu(box.tIns, 45720), emu(box.rIns, 91440), emu(box.bIns, 45720)]
   }
 }
 
-/** Gives the members of a group their box as fractions of the group's. A flipped group moves and flips them, but not their text. */
+/** Gives the members of a group their box as fractions of the group's. A flipped group moves and flips them. */
 function placeKids(members, { xfrm, flipH, flipV }) {
   const pair = (node, name, a, b) => { const p = kid(node, name)?.attrs; return [number(p?.[a], 0), number(p?.[b], 0)] }
   const [ox, oy] = pair(xfrm, 'chOff', 'x', 'y'), [ow, oh] = pair(xfrm, 'chExt', 'cx', 'cy')
@@ -189,7 +194,11 @@ export function drawShape(ctx, s, x, y, w, h) {
   ctx.translate(x + w / 2, y + h / 2)
   ctx.rotate(s.rotation * Math.PI / 180)
   ctx.translate(-w / 2, -h / 2)
-  if (s.kind === 'group') for (const k of s.kids) drawShape(ctx, k, k.box[0] * w, k.box[1] * h, k.box[2] * w, k.box[3] * h)
+  drawShadows(ctx, s, w, h, false)
+  if (s.kind === 'group') {
+    for (const k of s.kids) drawShape(ctx, k, k.box[0] * w, k.box[1] * h, k.box[2] * w, k.box[3] * h)
+    drawShadows(ctx, s, w, h, true)
+  }
   else if (s.kind === 'chart') { if (s.model) drawChart(ctx, s.model, w, h) }
   else if (s.kind === 'line') drawConnector(ctx, s, w, h)
   else {
@@ -221,60 +230,93 @@ export function drawShape(ctx, s, x, y, w, h) {
       if (l + r < 1 && t + b < 1) ctx.drawImage(s.image, l * width, t * height, (1 - l - r) * width, (1 - t - b) * height, 0, 0, w, h)
       ctx.restore()
     }
+    drawShadows(ctx, s, w, h, true)
     for (const p of paths) {
       if (!p.stroke || !s.line) continue
-      const cut = s.freeform && (s.head || s.tail) ? cutEnds(p.trace, s.head, s.tail, 3 * Math.max(s.lineWidth, 8 / 3)) : null
-      trace([cut ?? p])
-      stroke(ctx, s)
-      for (const { head, tip, base } of cut?.ends ?? []) {
-        // A short straight line with an arrowhead at the tip
-        ctx.save()
-        flip()
-        ctx.translate(Math.min(tip[0], base[0]), Math.min(tip[1], base[1]))
-        drawConnector(ctx, { ...s, flipH: tip[0] > base[0], flipV: tip[1] > base[1], dash: undefined, head, tail: false }, Math.abs(tip[0] - base[0]), Math.abs(tip[1] - base[1]))
-        ctx.restore()
-      }
+      const lines = s.freeform && (s.head || s.tail) ? flatten(p.trace) : []
+      if (lines.every(l => l.closed)) { trace([p]); stroke(ctx, s); continue }
+      ctx.save()
+      flip()
+      for (const points of lines) drawLine(ctx, points.closed ? { ...s, head: false, tail: false } : s, points)
+      ctx.restore()
     }
-    if (s.text.length && box) {
-      const [l, t, r, b] = box
+    if (s.text.length) {
+      const [l, t, r, b] = box ?? [0, 0, w, h]
       ctx.translate(s.flipH ? w - r : l, s.flipV ? h - b : t)
-      drawTextBox(ctx, s, r - l, b - t)
-    } else if (s.text.length) drawTextBox(ctx, s, w, h, s.kind === 'ellipse' ? [w * 0.1464, h * 0.1464] : [radius * 0.2929, radius * 0.2929])
+      // Excel turns the text of a vertically flipped shape upside down, and leaves it alone in a horizontally flipped one.
+      if (s.flipV && !s.turn?.level) { ctx.translate(r - l, b - t); ctx.scale(-1, -1) }
+      // Text in a rectangle without a width, which some freeform shapes have, runs out of it.
+      drawTextBox(ctx, box && r <= l ? { ...s, wrap: false, inset: [0, 0, 0, 0] } : s, r - l, b - t, box ? [0, 0] : s.kind === 'ellipse' ? [w * 0.1464, h * 0.1464] : [radius * 0.2929, radius * 0.2929])
+    }
   }
   ctx.restore()
 }
 
-// ponytail: bent and curved connectors are drawn straight, and every arrowhead as a medium triangle
-function drawConnector(ctx, s, w, h) {
-  const { flipH, flipV, line, lineWidth, head, tail } = s
-  if (!line || !lineWidth) return
-  const a = [flipH ? w : 0, flipV ? h : 0], b = [w - a[0], h - a[1]], length = Math.hypot(w, h)
-  if (!length) return
-  const u = [(b[0] - a[0]) / length, (b[1] - a[1]) / length], size = Math.min(length, 3 * Math.max(lineWidth, 8 / 3))
-  const along = ([px, py], d, side = 0) => [px + u[0] * d - u[1] * side, py + u[1] * d + u[0] * side]
-  ctx.beginPath()
-  ctx.moveTo(...along(a, head ? size / 2 : 0)) // stop inside the arrowhead, so that its tip stays sharp
-  ctx.lineTo(...along(b, tail ? -size / 2 : 0))
-  stroke(ctx, s)
-  ctx.fillStyle = line
-  for (const [on, tip, d] of [[head, a, size], [tail, b, -size]]) {
-    if (!on) continue
-    ctx.beginPath()
-    ctx.moveTo(...tip)
-    ctx.lineTo(...along(tip, d, size / 2))
-    ctx.lineTo(...along(tip, d, -size / 2))
-    ctx.fill()
+/** The points of a line from its head to its tail. Straight but for bent and curved connectors; curves become short pieces. */
+function course({ preset, adjust, flipH, flipV }, w, h) {
+  const points = []
+  const lineTo = (x, y) => {
+    const p = [flipH ? w - x : x, flipV ? h - y : y], last = points.at(-1) ?? [Infinity, 0]
+    if (Math.hypot(p[0] - last[0], p[1] - last[1]) > 0.001) points.push(p) // a piece without a length has no direction for an arrowhead
   }
+  let from
+  const trace = {
+    moveTo: (...p) => { lineTo(...p); from = p }, lineTo,
+    bezierCurveTo(...n) {
+      const at = (t, i) => (1 - t) ** 3 * from[i] + 3 * (1 - t) ** 2 * t * n[i] + 3 * (1 - t) * t * t * n[i + 2] + t ** 3 * n[i + 4]
+      for (let i = 1; i <= 64; i++) lineTo(at(i / 64, 0), at(i / 64, 1))
+      from = n.slice(4)
+    }
+  }
+  const bent = /^(bent|curved)Connector\d$/.test(preset) && outline(preset, adjust, w, h)
+  if (bent) bent.paths[0].trace(trace)
+  else { lineTo(0, 0); lineTo(w, h) }
+  return points
+}
+
+const drawConnector = (ctx, s, w, h) => drawLine(ctx, s, course(s, w, h))
+
+/** Draws a line through points, with its arrowheads. */
+function drawLine(ctx, s, points) {
+  const { line, lineWidth, head, tail } = s
+  if (!line || !lineWidth || points.length < 2) return
+  const apart = ([x, y], [x2, y2]) => Math.hypot(x2 - x, y2 - y)
+  /** An end at the first point of `path`: its angle, where the line stops, and how many points that leaves out. */
+  const finish = (end, path) => {
+    const [tip] = path, { length, stop } = endSize(end, lineWidth), i = path.findIndex(p => apart(tip, p) >= length)
+    let from = path.at(i)
+    if (i > 0) {
+      // As in Excel, it points here from where the path is its length away, also around a corner.
+      const [x, y] = path[i - 1], a = [x - tip[0], y - tip[1]], d = [from[0] - x, from[1] - y]
+      const ad = a[0] * d[0] + a[1] * d[1], dd = d[0] ** 2 + d[1] ** 2, t = (Math.sqrt(Math.max(0, ad ** 2 + dd * (length ** 2 - a[0] ** 2 - a[1] ** 2))) - ad) / dd
+      from = [x + d[0] * t, y + d[1] * t]
+    }
+    const angle = Math.atan2(tip[1] - from[1], tip[0] - from[0]), left = path.findIndex(p => apart(tip, p) > stop)
+    return { tip, angle, stop, start: [tip[0] - Math.cos(angle) * stop, tip[1] - Math.sin(angle) * stop], cut: left < 0 ? path.length : left }
+  }
+  const a = finish(head, points), b = finish(tail, points.toReversed())
+  if (points.slice(1).reduce((sum, p, i) => sum + apart(points[i], p), 0) > a.stop + b.stop) {
+    ctx.save()
+    ctx.beginPath()
+    ctx.moveTo(...a.start) // stop inside the arrowhead, so that its tip stays sharp
+    for (const p of points.slice(a.cut, points.length - b.cut)) ctx.lineTo(...p)
+    ctx.lineTo(...b.start)
+    ctx.lineJoin = 'round'
+    stroke(ctx, s)
+    ctx.restore()
+  }
+  drawEnd(ctx, head, ...a.tip, a.angle, s)
+  drawEnd(ctx, tail, ...b.tip, b.angle, s)
 }
 
 /** Width at a large size, scaled down: at small ones a canvas may round every letter to whole pixels, unlike Excel. */
-function textWidth(ctx, font, text) {
+function levelWidth(ctx, font, text) {
   ctx.font = cssFont({ ...font, size: font.size * 64 })
   return ctx.measureText(text).width / 64
 }
 
 /** Breaks paragraphs into lines: [{ align, width, height, font, parts: [{ font, text }] }]; width is without spaces at the end. */
-export function layoutText(ctx, text, inner, wrap = true) {
+export function layoutText(ctx, text, inner, wrap = true, textWidth = levelWidth) {
   const lines = []
   for (const { align, runs } of text) {
     let line, end
@@ -317,9 +359,11 @@ export function layoutText(ctx, text, inner, wrap = true) {
   return lines
 }
 
-export function drawTextBox(ctx, { text, inset, wrap, valign, clip }, w, h, [padX, padY] = [0, 0]) {
+export function drawTextBox(ctx, box, w, h, pad = [0, 0]) {
+  if (box.turn) { [box, w, h] = turnBox(ctx, box, w, h, pad); pad = [0, 0] }
+  const { text, inset, wrap, valign, clip, turn } = box, [padX, padY] = pad, upright = turn?.upright
   const left = inset[0] + padX, top = inset[1] + padY, inner = Math.max(1, w - left - inset[2] - padX)
-  const lines = layoutText(ctx, text, inner, wrap)
+  const lines = layoutText(ctx, text, inner, wrap, upright && ((ctx, font, text) => verticalLength(ctx, font, text, upright, levelWidth)))
   const total = lines.reduce((sum, l) => sum + l.height, 0), room = h - top - inset[3] - padY
   let y = top + (valign === 'center' ? (room - total) / 2 : valign === 'bottom' ? room - total : 0)
   if (clip) {
@@ -331,15 +375,17 @@ export function drawTextBox(ctx, { text, inset, wrap, valign, clip }, w, h, [pad
   for (const { align, parts, font, height } of lines) {
     ctx.font = cssFont(font)
     const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } = ctx.measureText('0')
-    const base = y + (height - ascent - descent) / 2 + ascent
+    const lineTop = turn?.ltr ? h - y - height : y, base = lineTop + (height - ascent - descent) / 2 + ascent
     // Aligned by the width it is drawn with, which can differ a little from the one lines are broken by.
-    const drawn = (part, text = part.text) => { ctx.font = cssFont(part.font); return ctx.measureText(text).width }
+    const level = (ctx, font, text) => { ctx.font = cssFont(font); return ctx.measureText(text).width }
+    const drawn = (part, text = part.text) => upright ? verticalLength(ctx, part.font, text, upright, level) : level(ctx, part.font, text)
     const width = parts.reduce((sum, p, i) => sum + drawn(p, i === parts.length - 1 ? p.text.trimEnd() : p.text), 0)
     let x = left + (align === 'center' ? (inner - width) / 2 : align === 'right' ? inner - width : 0)
     for (const part of parts) {
       const w = drawn(part)
       ctx.fillStyle = part.font.color
-      ctx.fillText(part.text, x, base)
+      if (upright) drawVertical(ctx, part.font, part.text, x, lineTop + height / 2, base, upright, level)
+      else ctx.fillText(part.text, x, base)
       drawLines(ctx, part.font, x, base, w)
       x += w
     }

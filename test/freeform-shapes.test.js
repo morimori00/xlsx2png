@@ -86,6 +86,7 @@ test('open paths have arrowheads, closed ones do not', () => {
   check(stroke('M 0 50 L 100 50', '<tailEnd type="triangle"/>', 'flipH="1"'), [back], [front])
   check(stroke('M 0 50 L 100 50', '<tailEnd type="none"/>'), [], [back, front])
   check(stroke('M 0 50 L 100 50 L 100 90 L 0 90 Z', heads), [], [back])
+  check(stroke('M 0 50 L 100 50 L 100 90 L 0 90 L 0 50', heads), [], [back])
   // Along the end of a curve: down, not sideways
   const curve = stroke('M 0 0 C 100 0 100 0 100 100', '<tailEnd type="triangle"/>')
   check(curve, [[0.985, 0.93], [1.01, 0.93]], [[0.985, 0.8], [1.01, 0.8]])
@@ -96,7 +97,7 @@ test('open paths have arrowheads, closed ones do not', () => {
 test('text goes into the text rectangle', () => {
   const square = path('M 0 0 L 100 0 L 100 100 L 0 100 Z'), guides = '<gd name="m" fmla="*/ w 1 2"/>', rect = '<rect l="0" t="0" r="m" b="b"/>'
   near(draw(square, { text: 'HHH' }).text(), [0.5, 0.5])
-  near(draw(square, { text: 'HHH', rect: '<rect l="0" t="0" r="0" b="0"/>' }).text(), [0.5, 0.5])
+  near(draw(square, { text: 'HHH', rect: '<rect l="0" t="0" r="0" b="0"/>' }).text(), [0, 0]) // as in Excel for Mac 16.94
   near(draw(square, { text: 'HHH', guides, rect }).text(), [0.25, 0.5])
   near(draw(square, { text: 'HHH', guides, rect, flip: 'flipH="1"' }).text(), [0.75, 0.5])
 })
@@ -106,6 +107,8 @@ test('bad geometry does no harm', () => {
   check(draw(''), [], empty)
   check(draw('', { geometry: '<custGeom/>' }), [], empty)
   check(draw(path('L 100 0 L 100 100 Z')), [], empty) // without a move to start with
+  check(draw(path('M 0 0 L 100 0 L 100 100 L 0 100 Z L 9 9')), [], empty) // nor after a close
+  check(draw(path('M 0 0 L 100 0 L 100 100 L 0 100 Z').replace('</path>', '<constructor/></path>')), empty, [])
   check(draw(path('M 0 0 L 100 0').replace('</path>', '<lnTo/><cubicBezTo><pt x="1" y="1"/></cubicBezTo><what/></path>')), [], [[0.5, 0.5]])
   const guides = ['__defineGetter__ w h', 'constructor 1', 'nothing', '', '*/ w', 'sqrt -4', '*/ 1 1 0', 'val x9'].map((f, i) => `<gd name="g${i}" fmla="${f}"/>`).join('') + '<gd/>'
   for (const attrs of ['w="100" h="100"', 'w="-1" h="x"', 'w="0" h="1e400"', '']) {
