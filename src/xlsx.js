@@ -1,6 +1,7 @@
 import { readChart, uncached } from './chart.js'
 import { applyTint } from './color.js'
 import { applyRules, formulaTexts, readRules } from './conditional.js'
+import { readControls } from './controls.js'
 import { allShapes, readDrawing, readTheme } from './drawing.js'
 import { digitWidth } from './fonts.js'
 import { builtinStyle, customStyles, paintTable, readTable } from './table.js'
@@ -303,6 +304,30 @@ function readValues(xml, { xfs }, strings, date1904) {
   return { map, codes, rows, cols }
 }
 
+/** Form controls and embedded objects of a sheet, by shape number. */
+async function loadControls(read, related, sheetXml, theme, warn) {
+  const all = new Map()
+  for (const path of new Set(related.filter(r => r.type === 'vmlDrawing').map(r => r.path))) {
+    const vml = await read(path)
+    if (!vml || !/ObjectType\s*=\s*["'](?!Note)/.test(vml)) continue // most of these parts have only comments
+    try {
+      const parts = new Map(), states = new Map(), targets = await relations(read, path)
+      for (const r of related) if (r.type === 'ctrlProp') { const xml = await read(r.path); if (xml) parts.set(r.id, parseXml(xml)) }
+      for (const [tag] of sheetXml.matchAll(/<(?:\w+:)?control\s[^>]*>/g)) {
+        const { shapeId, id } = parseXml(tag.replace(/\/?>$/, '/>')).attrs
+        if (parts.has(id)) states.set(shapeId, parts.get(id))
+      }
+      // Its text is HTML, where Excel does not close <br>.
+      const root = parseXml(vml.replace(/<br\s*\/?>/gi, '\v').replaceAll('&nbsp;', '\xa0'))
+      for (const [id, control] of readControls(root, states, theme)) {
+        if (control.preview) control.preview = targets.find(r => r.id === control.preview)?.path
+        all.set(id, control)
+      }
+    } catch { warn('form controls that cannot be read are not drawn') }
+  }
+  return all
+}
+
 // ---- Workbook ----
 
 export async function readWorkbook(data) {
@@ -338,7 +363,10 @@ export async function readWorkbook(data) {
 
       const related = await relations(read, target.path), drawing = related.find(r => r.type === 'drawing')?.path, drawingXml = drawing && await read(drawing)
       if (drawingXml) theme.excel2007 = /<AppVersion>12\./.test(await read('docProps/app.xml') ?? '')
-      const shapes = drawingXml ? readDrawing(parseXml(drawingXml), theme) : [], every = allShapes(shapes), charts = []
+      const controls = theme.controls = await loadControls(read, related, sheetXml, theme, warn)
+      const shapes = drawingXml ? readDrawing(parseXml(drawingXml), theme) : []
+      shapes.push(...[...controls.values()].filter(s => s.from))
+      const every = allShapes(shapes), charts = []
       if (every.some(s => s.picture || s.chart)) {
         const targets = await relations(read, drawing), loaded = new Map() // one picture is often used many times
         for (const s of every) {
@@ -351,12 +379,27 @@ export async function readWorkbook(data) {
         }
       }
 
+      const previews = new Map()
+      for (const s of every) {
+        if (s.preview && !previews.has(s.preview)) previews.set(s.preview, await read(s.preview, true))
+        if (s.preview) s.picture = previews.get(s.preview)
+      }
+
       const tables = (await Promise.all(related.filter(r => r.type === 'table').map(r => read(r.path)))).flatMap(xml => xml ? readTable(parseXml(xml), styles.tableStyle) ?? [] : [])
       const sheet = readSheet(sheetXml, styles, strings, date1904, shapes, tables), rules = readRules(sheet.root, styles.dxfs, styles.color, styles.readDxf)
       delete sheet.root
-      const book = await makeBook(target, [...formulaTexts(rules), ...charts.flatMap(([, root]) => uncached(root))], rules.length > 0, xml => readValues(xml, styles, strings, date1904))
+      // Lists take their items from cells: from the first column of the range, on this sheet if it names none.
+      const lists = every.filter(s => s.range), local = `'${target.name.replaceAll("'", "''")}'!`
+      for (const s of lists) s.range = (s.range.includes('!') ? '' : local) + s.range.replace(/^=|^\[0\]!/g, '').replace(/(\$?[A-Z]+)(\$?\d+):\$?[A-Z]+(\$?\d+)$/i, '$1$2:$1$3')
+      const book = await makeBook(target, [...lists.map(s => s.range), ...formulaTexts(rules), ...charts.flatMap(([, root]) => uncached(root))], rules.length > 0, xml => readValues(xml, styles, strings, date1904))
       if (rules.length) applyRules(sheet, rules, book, target.name, warn)
       for (const [s, root] of charts) s.model = readChart(root, theme, ref => cellsOf(ref, book), warn)
+      let room = 1e6 // items in all lists together, against hostile files
+      for (const s of lists) {
+        const cells = room > 0 && cellsOf(book.names.get(s.range.split('!').at(-1).toLowerCase()) ?? s.range, book)
+        if (cells) room -= cells.values.length
+        if (cells) s.items = cells.values.map((v, i) => v === null ? '' : typeof v === 'boolean' ? String(v).toUpperCase() : formatValue(v, cells.codes[i], date1904))
+      }
       sheet.fonts = new Set([...sheet.cells.map(c => c.style.font.name), ...theme.fonts])
       return sheet
     }

@@ -1,5 +1,6 @@
 import { drawChart } from './chart.js'
 import { shapeColor, themeColors } from './color.js'
+import { drawControl } from './controls.js'
 import { shapeLineHeight } from './fonts.js'
 import { outline } from './outline.js'
 import { cssFont, drawLines, UNITS } from './text.js'
@@ -80,9 +81,15 @@ const OBJECTS = ['sp', 'cxnSp', 'pic', 'graphicFrame', 'grpSp']
 const isHidden = node => node.kids.some(k => /^nv/.test(k.name) && isOn(kid(k, 'cNvPr')?.attrs.hidden))
 
 function readShape(node, theme, groupFill) {
-  if (isHidden(node)) return null
+  // A form control has a hidden shape in the drawing, which gives its place.
+  const id = isHidden(node) && kid(node.kids[0], 'cNvPr')?.attrs.id, control = id && theme.controls?.get(id)
+  if (id !== false && !control) return null
   const props = kid(node, node.name === 'grpSp' ? 'grpSpPr' : 'spPr'), xfrm = kid(props, 'xfrm') ?? kid(node, 'xfrm')
   const common = { flipH: isOn(xfrm?.attrs.flipH), flipV: isOn(xfrm?.attrs.flipV), rotation: number(xfrm?.attrs.rot, 0) / 60000, xfrm }
+  if (control) {
+    theme.controls.delete(id)
+    return { ...common, ...control }
+  }
   if (node.name === 'graphicFrame') {
     const data = kid(kid(node, 'graphic'), 'graphicData'), chart = kid(data, 'chart')
     return chart && { ...common, kind: 'chart', chart: chart.attrs.id, uri: data.attrs.uri }
@@ -190,6 +197,7 @@ export function drawShape(ctx, s, x, y, w, h) {
   ctx.translate(-w / 2, -h / 2)
   if (s.kind === 'group') for (const k of s.kids) drawShape(ctx, k, k.box[0] * w, k.box[1] * h, k.box[2] * w, k.box[3] * h)
   else if (s.kind === 'chart') { if (s.model) drawChart(ctx, s.model, w, h) }
+  else if (s.kind === 'control') drawControl(ctx, s, w, h)
   else if (s.kind === 'line') drawConnector(ctx, s, w, h)
   else {
     // ponytail: an outline of its own (custGeom, freehand) becomes its bounding box
