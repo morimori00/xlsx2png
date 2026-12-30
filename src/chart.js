@@ -714,3 +714,5 @@ function drawRadar(ctx, m, groups, area) {
   }
   drawLabels(ctx, m, labels)
 }
+
+export { drawTitle, label, textFont, textSize, valueScale, widthOf } // for chartex.js

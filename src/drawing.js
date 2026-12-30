@@ -189,7 +189,7 @@ export function drawShape(ctx, s, x, y, w, h) {
   ctx.rotate(s.rotation * Math.PI / 180)
   ctx.translate(-w / 2, -h / 2)
   if (s.kind === 'group') for (const k of s.kids) drawShape(ctx, k, k.box[0] * w, k.box[1] * h, k.box[2] * w, k.box[3] * h)
-  else if (s.kind === 'chart') { if (s.model) drawChart(ctx, s.model, w, h) }
+  else if (s.kind === 'chart') { if (s.model) (s.model.draw ?? drawChart)(ctx, s.model, w, h) }
   else if (s.kind === 'line') drawConnector(ctx, s, w, h)
   else {
     // ponytail: an outline of its own (custGeom, freehand) becomes its bounding box

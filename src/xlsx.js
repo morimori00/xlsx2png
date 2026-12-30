@@ -1,4 +1,5 @@
 import { readChart, uncached } from './chart.js'
+import { chartExFormulas, readChartEx } from './chartex.js'
 import { applyTint } from './color.js'
 import { applyRules, formulaTexts, readRules } from './conditional.js'
 import { allShapes, readDrawing, readTheme } from './drawing.js'
@@ -338,12 +339,15 @@ export async function readWorkbook(data) {
 
       const related = await relations(read, target.path), drawing = related.find(r => r.type === 'drawing')?.path, drawingXml = drawing && await read(drawing)
       if (drawingXml) theme.excel2007 = /<AppVersion>12\./.test(await read('docProps/app.xml') ?? '')
-      const shapes = drawingXml ? readDrawing(parseXml(drawingXml), theme) : [], every = allShapes(shapes), charts = []
+      const shapes = drawingXml ? readDrawing(parseXml(drawingXml), theme) : [], every = allShapes(shapes), charts = [], newer = []
       if (every.some(s => s.picture || s.chart)) {
         const targets = await relations(read, drawing), loaded = new Map() // one picture is often used many times
         for (const s of every) {
           const path = targets.find(r => r.id === (s.picture ?? s.chart))?.path
-          if (s.chart && !/\/chart$/.test(s.uri ?? '')) warn('a chart of a newer kind (waterfall, treemap, ...) is not drawn')
+          if (s.chart && /\/chartex$/.test(s.uri ?? '')) {
+            const near = path ? await relations(read, path) : [], part = async p => { const xml = p && await read(p); return xml && parseXml(xml) }, chart = await part(path)
+            if (chart) newer.push([s, { chart, style: await part(near.find(r => r.type === 'chartStyle')?.path), colors: await part(near.find(r => r.type === 'chartColorStyle')?.path) }])
+          } else if (s.chart && !/\/chart$/.test(s.uri ?? '')) warn('a chart of an unknown kind is not drawn')
           else if (s.chart) { const chartXml = path && await read(path); if (chartXml) charts.push([s, parseXml(chartXml)]) }
           if (!s.picture) continue
           if (path && !loaded.has(path)) loaded.set(path, await read(path, true))
@@ -354,9 +358,10 @@ export async function readWorkbook(data) {
       const tables = (await Promise.all(related.filter(r => r.type === 'table').map(r => read(r.path)))).flatMap(xml => xml ? readTable(parseXml(xml), styles.tableStyle) ?? [] : [])
       const sheet = readSheet(sheetXml, styles, strings, date1904, shapes, tables), rules = readRules(sheet.root, styles.dxfs, styles.color, styles.readDxf)
       delete sheet.root
-      const book = await makeBook(target, [...formulaTexts(rules), ...charts.flatMap(([, root]) => uncached(root))], rules.length > 0, xml => readValues(xml, styles, strings, date1904))
+      const book = await makeBook(target, [...formulaTexts(rules), ...charts.flatMap(([, root]) => uncached(root)), ...newer.flatMap(([, parts]) => chartExFormulas(parts.chart))], rules.length > 0, xml => readValues(xml, styles, strings, date1904))
       if (rules.length) applyRules(sheet, rules, book, target.name, warn)
       for (const [s, root] of charts) s.model = readChart(root, theme, ref => cellsOf(ref, book), warn)
+      for (const [s, parts] of newer) s.model = readChartEx(parts, theme, ref => cellsOf(ref, book), warn)
       sheet.fonts = new Set([...sheet.cells.map(c => c.style.font.name), ...theme.fonts])
       return sheet
     }
@@ -384,22 +389,24 @@ export async function readWorkbook(data) {
   }
 }
 
-/** { values, codes } of the cells a chart reference such as Sheet1!$B$2:$B$9 names, or null. */
+/** { values, codes, width } of the cells a chart reference such as Sheet1!$B$2:$B$9 names, or null. They come row by row, `width` in each. */
 function cellsOf(ref, book) {
   const values = [], codes = []
+  let width = 1
   for (const part of ref.replace(/^\(|\)$/g, '').match(/(?:'(?:[^']|'')*'|[^,'])+/g) ?? []) {
     const [, sheet = '', cells] = /^(?:(.*)!)?(.*)$/s.exec(part), area = parseRange(cells)
     if (!area) { const formula = book.names.get(cells.toLowerCase()); if (formula && formula !== ref && parseRange(formula.split('!').at(-1))) return cellsOf(formula, book); continue }
     const data = book.values(sheet.replace(/^'|'$/g, '').replaceAll("''", "'"))
     if (!data) continue
+    width = Math.max(1, Math.min(area.c2, Math.max(data.cols - 1, area.c)) - area.c + 1)
     for (let r = area.r; r <= Math.min(area.r2, Math.max(data.rows - 1, area.r)); r++) {
       for (let c = area.c; c <= Math.min(area.c2, Math.max(data.cols - 1, area.c)); c++) {
-        if (values.length >= 1e5) return { values, codes }
+        if (values.length >= 1e5) return { values, codes, width }
         const v = data.map.get(r * 16384 + c) ?? null
         values.push(v instanceof CellError ? null : v)
         codes.push(data.codes.get(r * 16384 + c) ?? 'General')
       }
     }
   }
-  return values.length ? { values, codes } : null
+  return values.length ? { values, codes, width } : null
 }
