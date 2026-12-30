@@ -125,28 +125,15 @@ export function drawMark(ctx, { thread, done }, [x, y, w, h], rtl) {
   ctx.restore()
 }
 
-/** The box of a note, and the arrow from its nearest corner to `cell`; none if that is hidden. */
-export function drawNote(ctx, s, x, y, w, h, cell, rtl) {
+/** The box of a note, and a thin line from its nearest corner to `tip`, the upper corner of the cell. As in Excel for Mac it has no arrowhead. */
+export function drawNote(ctx, s, x, y, w, h, tip) {
   if (!w || !h) return
   if (s.shadow) drawShape(ctx, { ...s, fill: s.shadow, line: null, text: [] }, x + s.shift[0], y + s.shift[1], w, h)
-  if (cell) drawArrow(ctx, s, x, y, w, h, cell, rtl)
-  drawShape(ctx, s, x, y, w, h)
-}
-
-function drawArrow(ctx, s, x, y, w, h, [cellX, cellY, cellW], rtl) {
-  const tip = [cellX + (rtl ? 0 : cellW) + 0.5, cellY + 1.5], end = [tip[0] < x + w / 2 ? x : x + w, tip[1] < y + h / 2 ? y : y + h]
-  const size = Math.hypot(end[0] - tip[0], end[1] - tip[1]), inside = tip[0] > x && tip[0] < x + w && tip[1] > y && tip[1] < y + h
-  if (s.line && size && !inside) {
-    const ux = (end[0] - tip[0]) / size, uy = (end[1] - tip[1]) / size, d = Math.min(5, size), base = [tip[0] + ux * d, tip[1] + uy * d]
-    ctx.beginPath()
-    ctx.moveTo(...base)
-    ctx.lineTo(...end)
-    stroke(ctx, { line: s.line, lineWidth: 1 })
+  if (s.line) {
     ctx.beginPath()
     ctx.moveTo(...tip)
-    ctx.lineTo(base[0] - uy * 3, base[1] + ux * 3)
-    ctx.lineTo(base[0] + uy * 3, base[1] - ux * 3)
-    ctx.fillStyle = s.line
-    ctx.fill()
+    ctx.lineTo(tip[0] < x + w / 2 ? x : x + w, tip[1] < y + h / 2 ? y : y + h)
+    stroke(ctx, { line: s.line, lineWidth: 1 })
   }
+  drawShape(ctx, s, x, y, w, h)
 }
