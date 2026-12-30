@@ -1,5 +1,5 @@
 # After CI has passed on a pull request of the daily rendering task: judges it with .github/gate.mjs, comments the result,
-# and merges it if every condition is met and the repository variable AUTO_MERGE is "true".
+# and merges it if every condition is met.
 # workflow_run always uses this file and the scripts as they are on main, never those of the pull request.
 name: Gate
 on:
@@ -82,7 +82,7 @@ jobs:
           if [ -n "$id" ]; then gh api --silent -X PATCH "repos/$GH_REPO/issues/comments/$id" -f body="$REPORT"
           else gh api --silent "repos/$GH_REPO/issues/$NUMBER/comments" -f body="$REPORT"; fi
       - name: Merge
-        if: needs.judge.outputs.pass == 'true' && vars.AUTO_MERGE == 'true'
+        if: needs.judge.outputs.pass == 'true'
         run: |
           if [ "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" != "$BASE" ]; then
             echo '::error::main has moved since the judgement. Re-run all jobs.'; exit 1
