@@ -7,7 +7,7 @@ import { readFilter } from './filter.js'
 import { digitWidth } from './fonts.js'
 import { builtinStyle, customStyles, paintTable, readTable } from './table.js'
 import { fillSparklines, readSparklines, sparklineTexts } from './sparkline.js'
-import { builtinFormats, formatColor, formatValue, general } from './format.js'
+import { builtinFormats, formatColor, formatsZero, formatValue, general } from './format.js'
 import { CellError, parseRange } from './formula.js'
 import { flag, isOn, kid, kids, number, parseXml } from './xml.js'
 
@@ -174,7 +174,7 @@ function parseRef(ref) {
 }
 
 function readSheet(xml, { xfs, digitWidth, color }, strings, date1904, shapes, tables) {
-  const cells = [], blockers = [], rowInfo = new Map()
+  const cells = [], blockers = [], zeros = [], rowInfo = new Map()
   let row = -1
   const root = parseXml(xml, 'row', node => {
     row = Math.min(1048575, Math.max(0, number(node.attrs.r, row + 2) - 1)) | 0
@@ -187,11 +187,17 @@ function readSheet(xml, { xfs, digitWidth, color }, strings, date1904, shapes, t
       if (tint) style = { ...style, font: { ...style.font, color: '#' + PALETTE[tint + 7].toLowerCase() } }
       const cell = { r: row, c: col, ...value, style }
       if (col >= 16384) continue
+      if (cell.type === 'n' && rawValue(c, strings, date1904) === 0) zeros.push([cell, code])
       if (cell.text || style.fill || Object.values(style.border).some(Boolean)) cells.push(cell)
       // A formula giving "" looks empty but still stops text overflowing from its neighbours.
       if (!cell.text && kid(c, 'f')) blockers.push(cell)
     }
   })
+
+  // A hidden zero keeps its text: it still stops the text of its neighbours and counts for the row height.
+  // As in Excel, a number format with a section of its own for zeros still shows them.
+  const view = kid(kid(root, 'sheetViews'), 'sheetView')?.attrs
+  if (!isOn(view?.showZeros ?? '1')) for (const [cell, code] of zeros) cell.hidden = !formatsZero(code)
 
   for (const table of tables) styleTable(table, cells, rowInfo, xfs[0].style)
 
@@ -234,7 +240,7 @@ function readSheet(xml, { xfs, digitWidth, color }, strings, date1904, shapes, t
   }
   return {
     root, cols: widths.slice(0, lastCol + 1), rows, autoRows, cells, merges, shapes, sparklines, blockers: blockers.map(({ r, c }) => ({ r, c })), defaultCol: defaultWidth, plain: xfs[0].style,
-    showGrid: isOn(kid(kid(root, 'sheetViews'), 'sheetView')?.attrs.showGridLines ?? '1')
+    showGrid: isOn(view?.showGridLines ?? '1')
   }
 }
 

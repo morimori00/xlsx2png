@@ -115,7 +115,7 @@ export function renderSheet(sheet, createCanvas, scale) {
   }
 
   const covered = new Set() // vertical gridlines hidden behind overflowing text: r * 16384 + column right of the line
-  const texts = boxes.filter(b => b.text).map(b => layoutText(measure, b, { X, cols, cellAt, mergeAt, blocked, covered }))
+  const texts = boxes.filter(b => b.text && !b.hidden).map(b => layoutText(measure, b, { X, cols, cellAt, mergeAt, blocked, covered }))
 
   if (showGrid) {
     ctx.fillStyle = '#d4d4d4'

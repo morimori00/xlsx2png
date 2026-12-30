@@ -8,9 +8,13 @@ const TILES = {
   darkHorizontal: '. # # .', darkVertical: '#..#', darkDown: '..## #..# ##.. .##.', darkUp: '..## .##. ##.. #..#', darkGrid: '..## ..## ##.. ##..', darkTrellis: '..## #### ##.. ####'
 }
 const MAX_STOPS = 32 // Excel stores up to 256 and offers 3; many of them in many cells take minutes to draw
+const MAX_PATTERNS = 4096 // of different colours, far more than real sheets have; others are drawn as their background, as each takes memory
 const clamp = n => Math.min(1, Math.max(0, n))
 
-/** A <fill>: '#rrggbb', { pattern, fg, bg? }, { stops, angle }, { stops, inner } or null. `dxf`: solid ones have their colour in bgColor there. */
+/**
+ * A <fill>: '#rrggbb', { pattern, fg, bg? }, { stops, angle }, { stops, inner } or null. `dxf`: solid ones have their colour in bgColor
+ * there, and one that names no pattern, { back }, keeps that of the cell.
+ */
 export function readCellFill(node, color, dxf = false) {
   const pattern = kid(node, 'patternFill'), gradient = kid(node, 'gradientFill')
   if (pattern) {
@@ -18,6 +22,7 @@ export function readCellFill(node, color, dxf = false) {
     if (type === 'none') return null
     const back = kid(pattern, 'bgColor'), fg = color(kid(pattern, 'fgColor')), bg = color(back)
     if (Object.hasOwn(TILES, type)) return { pattern: type, fg: fg ?? '#000000', bg: bg ?? (back ? '#ffffff' : undefined) }
+    if (dxf && !pattern.attrs.patternType && bg) return { back: bg }
     return type === 'solid' && !dxf ? fg : bg ?? fg
   }
   const stops = kids(gradient, 'stop').slice(0, MAX_STOPS).map(s => ({ at: clamp(number(s.attrs.position, 0)), color: color(kid(s, 'color')) }))
@@ -30,17 +35,19 @@ export function readCellFill(node, color, dxf = false) {
 
 /** The fill of a conditional format or table element over another one, which shows through where a pattern names no background. */
 export function layerFill(fill, under) {
+  if (fill?.back) return under?.pattern ? { ...under, bg: fill.back } : fill.back
   if (!fill?.pattern || fill.bg) return fill ?? under
   return { ...fill, bg: typeof under === 'string' ? under : under?.bg }
 }
 
 /** Returns paint(fill, x, y, w, h) for the patterns and gradients of cells. */
 export function fillPainter(ctx, createCanvas, scale) {
-  const patterns = new Map(), dot = Math.max(1, Math.round(scale)) // canvas pixels per dot, a whole number to keep them sharp
+  const patterns = new Map(), canvas = createCanvas(8, 8), to = canvas.getContext('2d'), dot = Math.max(1, Math.round(scale)) // canvas pixels per dot, a whole number to keep them sharp
   const patternOf = ({ pattern, fg, bg = '#ffffff' }) => {
     const key = pattern + fg + bg
     if (!patterns.has(key)) {
-      const tile = TILES[pattern].split(' '), canvas = createCanvas(8, 8), to = canvas.getContext('2d')
+      if (patterns.size >= MAX_PATTERNS) return bg
+      const tile = TILES[pattern].split(' ')
       to.fillStyle = bg
       to.fillRect(0, 0, 8, 8)
       to.fillStyle = fg
@@ -62,10 +69,15 @@ export function fillPainter(ctx, createCanvas, scale) {
     }
     const { stops, angle, inner } = fill
     if (!inner) {
-      const dx = Math.cos(angle), dy = Math.sin(angle), half = (Math.abs(w * dx) + Math.abs(h * dy)) / 2, cx = x + w / 2, cy = y + h / 2
-      ctx.fillStyle = ctx.createLinearGradient(cx - dx * half, cy - dy * half, cx + dx * half, cy + dy * half)
+      // As measured in Excel for Mac 16.94: the angle is that in a square, which is then stretched to the cell.
+      const dx = Math.cos(angle), dy = Math.sin(angle), half = (Math.abs(dx) + Math.abs(dy)) / 2
+      ctx.save()
+      ctx.translate(x, y)
+      ctx.scale(w, h)
+      ctx.fillStyle = ctx.createLinearGradient(0.5 - dx * half, 0.5 - dy * half, 0.5 + dx * half, 0.5 + dy * half)
       for (const { at, color } of stops) ctx.fillStyle.addColorStop(at, color)
-      ctx.fillRect(x, y, w, h)
+      ctx.fillRect(0, 0, 1, 1)
+      ctx.restore()
       return
     }
     // From the inner rectangle outwards: the left and right side across the whole cell, then the upper and lower side over them.

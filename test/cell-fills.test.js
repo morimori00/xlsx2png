@@ -73,6 +73,11 @@ test('linear gradients follow their angle', async () => {
   }
 })
 
+test('in a wide cell a gradient of 45 degrees still runs from corner to corner', async () => {
+  const at = await draw([gradient('degree="45"', [0, RED], [1, BLUE]), pattern('none')], { extra: '<mergeCells><mergeCell ref="A1:B1"/></mergeCells>' })
+  isNear(at(0, 1, 1), RED, 20); isNear(at(0, 78, 38), BLUE, 20); isNear(at(0, 1, 38), '#800080', 20); isNear(at(0, 78, 1), '#800080', 20)
+})
+
 test('path gradients spread from their inner rectangle', async () => {
   const stops = [[0, WHITE], [1, BLUE]]
   const at = await draw([gradient('type="path" left="0.25" right="0.75" top="0.25" bottom="0.75"', ...stops), gradient('type="path"', ...stops), gradient('type="path" left="1" right="1" top="1" bottom="1"', ...stops)])
@@ -93,11 +98,12 @@ test('bad gradients end in something sane', async () => {
   isNear(at(4, 0, 20), BLUE, 20); isNear(at(4, 39, 32), WHITE, 20)
 })
 
-test('conditional formats draw patterns and gradients; a missing background shows the fill of the cell', async () => {
+// Measured in Excel for Mac 16.94, as the angle in a wide cell: a format with only a background keeps the pattern of the cell.
+test('conditional formats draw patterns and gradients; what they do not name shows the fill of the cell', async () => {
   const dxfs = [pattern('lightHorizontal', RED, YELLOW), pattern('lightHorizontal', RED), pattern('', '', BLUE), gradient('degree="90"', [0, RED], [1, BLUE]), '<patternFill patternType="lightHorizontal"><bgColor auto="1"/></patternFill>']
   const rule = (ref, id) => `<conditionalFormatting sqref="${ref}"><cfRule type="cellIs" operator="equal" priority="${id + 1}" dxfId="${id}"><formula>1</formula></cfRule></conditionalFormatting>`
   const at = await draw([pattern('solid', BLUE), pattern('solid', BLUE), pattern('none'), pattern('lightHorizontal', RED, YELLOW), pattern('none'), pattern('solid', BLUE)], { dxfs, extra: rule('A1', 0) + rule('B1:C1', 1) + rule('D1', 2) + rule('E1', 3) + rule('F1', 4) })
-  assert.deepEqual([0, 1, 2, 3, 5].map(i => [at(i, 9, 0), at(i, 9, 1)]), [[YELLOW, RED], [BLUE, RED], [WHITE, RED], [BLUE, BLUE], [WHITE, BLACK]])
+  assert.deepEqual([0, 1, 2, 3, 5].map(i => [at(i, 9, 0), at(i, 9, 1)]), [[YELLOW, RED], [BLUE, RED], [WHITE, RED], [BLUE, RED], [WHITE, BLACK]])
   isNear(at(4, 20, 1), RED, 20); isNear(at(4, 20, 38), BLUE, 20)
 })
 
