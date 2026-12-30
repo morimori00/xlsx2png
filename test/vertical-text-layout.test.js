@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { createCanvas } from '@napi-rs/canvas'
 import { sheetToPng } from '../src/index.js'
 import { renderSheet } from '../src/render.js'
-import { layoutStacked } from '../src/vertical.js'
+import { layoutStacked } from '../src/stacked.js'
 
 const styleOf = align => ({
   font: { name: 'Arial', size: 11, bold: false, italic: false, underline: false, strike: false, color: '#000000' }, fill: null,
@@ -25,7 +25,7 @@ const draw = (text, align, { cols = [100], rows = [100], auto = false } = {}) =>
   return { height, left, top, right, bottom, w: right - left + 1, h: bottom - top + 1 }
 }
 const LINE = 19 // px per letter and per column for Arial 11
-const columns = (text, h, align = { wrap: true }, w = 200) => layoutStacked({ type: 's', text, x: 0, y: 0, w, h, style: styleOf(align) }, 'center').columns.map(c => c.join(''))
+const columns = (text, h, align = { wrap: true }, w = 200) => layoutStacked(createCanvas(1, 1).getContext('2d'), { type: 's', text, x: 0, y: 0, w, h, style: styleOf(align) }, 'center').columns.map(c => c.join(''))
 
 test('wrapped stacked text breaks into columns at line breaks, words and the height of the cell', () => {
   assert.deepEqual(columns('HHHH\nHH', 100), ['HHHH', 'HH'])
@@ -34,7 +34,7 @@ test('wrapped stacked text breaks into columns at line breaks, words and the hei
   assert.deepEqual(columns('HHHHHHHH', 3 * LINE), ['HHH', 'HHH', 'HH'])
   assert.deepEqual(columns('春夏秋冬、東', 4 * LINE), ['春夏秋', '冬、東'], 'a comma does not start a column')
   assert.deepEqual(columns('e\u0301e\u0301e\u0301', 2 * LINE), ['e\u0301e\u0301', 'e\u0301'], 'marks stay with their letter')
-  assert.deepEqual(columns('HH\nHH', 100, {}), ['HHHH'], 'one column without wrapping')
+  assert.deepEqual(columns('HH\nHH', 100, {}), ['HH HH'], 'one column without wrapping, with a gap')
 })
 
 test('columns follow each other from right to left, around the middle of the cell', () => {
@@ -72,9 +72,10 @@ const placed = letter => {
   return { angle: Math.round(Math.atan2(one.m.b, one.m.a) * 180 / Math.PI), right: one.x - plain.x, up: plain.y - one.y - LINE }
 }
 
-test('the long vowel mark, dashes and brackets are turned, half-width characters are not', () => {
-  for (const c of 'ー－‐―…～＝（）「」【】［］') assert.equal(placed(c).angle, 90, c)
-  for (const c of '-()[]=~—–：；＜＞→あア漢A') assert.deepEqual(placed(c), { angle: 0, right: 0, up: 0 }, c)
+// As seen in Excel for Mac 16.94.
+test('the long vowel mark, dashes, brackets and arrows are turned, hyphens and most half-width characters are not', () => {
+  for (const c of 'ー‐―…～＝（）「」【】［］()[]{}→←↑↓') assert.equal(placed(c).angle, 90, c)
+  for (const c of '-－=~—–：；＜＞あア漢A') assert.deepEqual(placed(c), { angle: 0, right: 0, up: 0 }, c)
 })
 
 test('a turned character stays in the middle of its place', () => {
@@ -90,10 +91,12 @@ test('commas and full stops move to the upper right, small kana a little', () =>
 })
 
 test('the indent of vertical text moves it away from the top or bottom', () => {
-  for (const rotation of [90, 180, 255]) {
-    const by = (v, side) => draw('HH', { rotation, v, indent: 2 })[side] - draw('HH', { rotation, v })[side]
-    assert.deepEqual([by('top', 'top'), by('bottom', 'bottom'), by('center', 'top')], [18, -18, 0], `${rotation}`)
-    assert.equal(draw('HH', { rotation, v: 'top', indent: 2 }).left, draw('HH', { rotation, v: 'top' }).left)
+  const by = (align, side) => draw('HH', { ...align, indent: 2 })[side] - draw('HH', align)[side]
+  assert.deepEqual([by({ v: 'top' }, 'top'), by({ v: 'bottom' }, 'bottom'), by({ v: 'center' }, 'top'), by({ v: 'top', h: 'left' }, 'left')], [18, -18, 0, 0])
+  // Text on its side moves away from the left or right side instead.
+  for (const v of ['top', 'center', 'bottom']) {
+    assert.deepEqual([[90, 'general'], [180, 'general'], [90, 'left'], [180, 'right'], [90, 'center']].map(([rotation, h]) => by({ rotation, h, v }, 'left')), [-18, 18, 18, -18, 0], v)
+    assert.equal(by({ rotation: 90, v }, 'top'), 0)
   }
   assert.deepEqual(columns('HHHHH', 5 * LINE, { wrap: true, indent: 2 }), ['HHHH', 'H'])
 })
@@ -102,8 +105,8 @@ test('rows without a stored height fit the longest column and the indent', () =>
   const height = (text, align) => draw(text, { wrap: true, ...align }, { rows: [20], auto: true }).height - 3
   assert.equal(height('HHHHH\nHH'), 5 * LINE)
   assert.equal(height('HHHHH\nHH', { indent: 1 }), 5 * LINE + 9)
-  assert.equal(height('HHHHH\nHH', { wrap: false }), 7 * LINE)
-  assert.equal(height('HHHHH', { rotation: 90, indent: 2 }) - height('HHHHH', { rotation: 90 }), 18)
+  assert.equal(height('HHHHH\nHH', { wrap: false }), 8 * LINE)
+  assert.equal(height('HHHHH', { rotation: 90, indent: 2 }) - height('HHHHH', { rotation: 90 }), 0)
 })
 
 test('long and broken text is drawn in reasonable time', () => {
@@ -113,6 +116,18 @@ test('long and broken text is drawn in reasonable time', () => {
   }
   assert.ok(performance.now() - start < 10000)
   assert.equal(draw('H'.repeat(1e5), { wrap: true }, { rows: [20], auto: true }).height, 549)
+})
+
+test('numbers wrap too', () => {
+  const { columns } = layoutStacked(createCanvas(1, 1).getContext('2d'), { type: 'n', text: '12345678', x: 0, y: 0, w: 200, h: 6 * LINE, style: styleOf({ wrap: true }) }, 'center')
+  assert.deepEqual(columns.map(c => c.join('')), ['123456', '78'])
+})
+
+test('many tall cells with tiny letters are drawn in reasonable time', () => {
+  const start = performance.now(), style = styleOf({ wrap: true }), cells = []
+  for (let c = 0; c < 2000; c++) cells.push({ r: 0, c, type: 's', text: 'e\u0301'.repeat(16000), style: { ...style, font: { ...style.font, size: 1 } } })
+  renderSheet({ cols: cells.map(() => 4), rows: [16000], autoRows: [false], cells, merges: [], showGrid: false, defaultCol: 64 }, createCanvas, 1)
+  assert.ok(performance.now() - start < 20000)
 })
 
 test('draws the sample', async () => {

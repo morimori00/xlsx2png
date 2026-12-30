@@ -1,12 +1,20 @@
+import { readCellFill } from './cellfill.js'
 import { readChart, uncached } from './chart.js'
+import { chartExFormulas, readChartEx } from './chartex.js'
 import { applyTint } from './color.js'
 import { applyRules, formulaTexts, readRules } from './conditional.js'
+import { readControls, readState } from './controls.js'
 import { allShapes, readDrawing, readTheme } from './drawing.js'
+import { readFilter } from './filter.js'
 import { digitWidth } from './fonts.js'
+import { builtinPivotStyle, paintPivot, readPivot } from './pivot.js'
+import { loadSlicers } from './slicer.js'
 import { builtinStyle, customStyles, paintTable, readTable } from './table.js'
-import { builtinFormats, formatColor, formatValue, general } from './format.js'
+import { fillSparklines, readSparklines, sparklineTexts } from './sparkline.js'
+import { builtinFormats, fillsCell, formatColor, formatsZero, formatValue, general } from './format.js'
 import { CellError, parseRange } from './formula.js'
 import { flag, isOn, kid, kids, number, parseXml } from './xml.js'
+import { loadDiagrams } from './smartart.js'
 
 const MAX_PART = 256 * 1024 * 1024
 
@@ -99,6 +107,9 @@ const PALETTE = `${BASIC} ${BASIC} 800000 008000 000080 808000 800080 008080 C0C
  0066CC CCCCFF 000080 FF00FF FFFF00 00FFFF 800080 800000 008080 0000FF 00CCFF CCFFFF CCFFCC FFFF99 99CCFF FF99CC CC99FF FFCC99
  3366FF 33CCCC 99CC00 FFCC00 FF9900 FF6600 666699 969696 003366 339966 003300 333300 993300 993366 333399 333333 000000 FFFFFF`.split(/\s+/)
 
+/** true for a single line, the name of the other kinds, false for none. */
+const readUnderline = u => !!u && (/^(double|singleAccounting|doubleAccounting)$/.exec(u.attrs.val)?.[0] ?? u.attrs.val !== 'none')
+
 function readStyles(root, theme) {
   const custom = kids(kid(kid(root, 'colors'), 'indexedColors'), 'rgbColor').map(c => c.attrs.rgb?.slice(-6))
   const color = node => {
@@ -112,17 +123,11 @@ function readStyles(root, theme) {
   const fonts = kids(kid(root, 'fonts'), 'font').map(f => ({
     name: kid(f, 'name')?.attrs.val ?? 'Calibri', size: Math.min(409, number(kid(f, 'sz')?.attrs.val, 11)) || 11,
     bold: flag(f, 'b'), italic: flag(f, 'i'), strike: flag(f, 'strike'),
-    underline: !!kid(f, 'u') && kid(f, 'u').attrs.val !== 'none', color: color(kid(f, 'color')) ?? '#000000'
+    underline: readUnderline(kid(f, 'u')), color: color(kid(f, 'color')) ?? '#000000',
+    ...(/^(super|sub)script$/.test(kid(f, 'vertAlign')?.attrs.val) && { script: kid(f, 'vertAlign').attrs.val })
   }))
   if (!fonts.length) fonts.push({ name: 'Calibri', size: 11, bold: false, italic: false, strike: false, underline: false, color: '#000000' })
-  const fills = kids(kid(root, 'fills'), 'fill').map(f => {
-    const pattern = kid(f, 'patternFill')
-    if (!pattern) return color(kid(kid(kid(f, 'gradientFill'), 'stop'), 'color'))
-    const type = pattern.attrs.patternType ?? 'none'
-    if (type === 'none') return null
-    const fg = color(kid(pattern, 'fgColor')), bg = color(kid(pattern, 'bgColor'))
-    return type === 'solid' ? fg : bg ?? fg
-  })
+  const fills = kids(kid(root, 'fills'), 'fill').map(f => readCellFill(f, color))
   const readSide = (b, ...names) => {
     const s = names.map(n => kid(b, n)).find(Boolean), style = s?.attrs.style
     return style && style !== 'none' ? { style, color: color(kid(s, 'color')) ?? '#000000' } : null
@@ -155,18 +160,17 @@ function readStyles(root, theme) {
   }
   /** The part of a cell style that a conditional format or table style changes; `inner` are the lines between the cells of a table. */
   const readDxf = node => {
-    const f = kid(node, 'font'), pattern = kid(kid(node, 'fill'), 'patternFill'), font = {}, border = {}
+    const f = kid(node, 'font'), font = {}, border = {}
     for (const [key, tag] of [['bold', 'b'], ['italic', 'i'], ['strike', 'strike']]) if (kid(f, tag)) font[key] = flag(f, tag)
-    if (kid(f, 'u')) font.underline = kid(f, 'u').attrs.val !== 'none'
+    if (kid(f, 'u')) font.underline = readUnderline(kid(f, 'u'))
     if (color(kid(f, 'color'))) font.color = color(kid(f, 'color'))
     for (const [side, line] of Object.entries(readBorder(kid(node, 'border')))) if (line) border[side] = line
-    // Unlike in cells, a solid fill has its colour in bgColor here.
-    const fill = pattern && pattern.attrs.patternType !== 'none' ? color(kid(pattern, 'bgColor')) ?? color(kid(pattern, 'fgColor')) : null
     const inner = { vertical: readSide(kid(node, 'border'), 'vertical'), horizontal: readSide(kid(node, 'border'), 'horizontal') }
-    return { font, border, inner, fill: fill ?? undefined, code: kid(node, 'numFmt')?.attrs.formatCode }
+    const none = (kid(node, 'border')?.kids ?? []).filter(s => (s.attrs.style ?? 'none') === 'none').map(s => s.name) // <vertical/>: no line there
+    return { font, border, inner, none, fill: readCellFill(kid(node, 'fill'), color, true) ?? undefined, code: kid(node, 'numFmt')?.attrs.formatCode }
   }
   const dxfs = kids(kid(root, 'dxfs'), 'dxf').map(readDxf), named = customStyles(root, dxfs)
-  return { xfs, digitWidth: digitWidth(fonts[0]), color, readDxf, dxfs, tableStyle: name => named.get(name) ?? builtinStyle(name, color) }
+  return { xfs, root, codes, font: fonts[0], digitWidth: digitWidth(fonts[0]), color, readDxf, dxfs, tableStyle: name => named.get(name) ?? builtinStyle(name, color) ?? builtinPivotStyle(name, color) }
 }
 
 // ---- Sheet ----
@@ -178,8 +182,8 @@ function parseRef(ref) {
   return r >= 0 && r < 1048576 && c < 16384 ? { r, c } : null
 }
 
-function readSheet(xml, { xfs, digitWidth }, strings, date1904, shapes, tables) {
-  const cells = [], blockers = [], rowInfo = new Map()
+function readSheet(xml, { xfs, digitWidth, color }, strings, date1904, shapes, tables) {
+  const cells = [], blockers = [], zeros = [], rowInfo = new Map()
   let row = -1
   const root = parseXml(xml, 'row', node => {
     row = Math.min(1048575, Math.max(0, number(node.attrs.r, row + 2) - 1)) | 0
@@ -192,22 +196,29 @@ function readSheet(xml, { xfs, digitWidth }, strings, date1904, shapes, tables) 
       if (tint) style = { ...style, font: { ...style.font, color: '#' + PALETTE[tint + 7].toLowerCase() } }
       const cell = { r: row, c: col, ...value, style }
       if (col >= 16384) continue
+      if (cell.type === 'n' && rawValue(c, strings, date1904) === 0) zeros.push([cell, code])
       if (cell.text || style.fill || Object.values(style.border).some(Boolean)) cells.push(cell)
       // A formula giving "" looks empty but still stops text overflowing from its neighbours.
       if (!cell.text && kid(c, 'f')) blockers.push(cell)
     }
   })
 
+  // A hidden zero keeps its text: it still stops the text of its neighbours and counts for the row height.
+  // As in Excel, a number format with a section of its own for zeros still shows them.
+  const view = kid(kid(root, 'sheetViews'), 'sheetView')?.attrs
+  if (!isOn(view?.showZeros ?? '1')) for (const [cell, code] of zeros) cell.hidden = !formatsZero(code)
+
   for (const table of tables) styleTable(table, cells, rowInfo, xfs[0].style)
 
+  const sparklines = readSparklines(root, color)
   let lastRow = 0, lastCol = 0
-  for (const { r, c } of cells) { lastRow = Math.max(lastRow, r); lastCol = Math.max(lastCol, c) }
+  for (const { r, c } of [cells, ...sparklines.map(g => g.items)].flat()) { lastRow = Math.max(lastRow, r); lastCol = Math.max(lastCol, c) }
   const merges = kids(kid(root, 'mergeCells'), 'mergeCell').flatMap(({ attrs }) => {
     const [a, b] = (attrs.ref ?? '').split(':').map(parseRef)
     if (!a || !b || a.r > lastRow || a.c > lastCol) return []
     return [{ r: Math.min(a.r, b.r), c: Math.min(a.c, b.c), r2: Math.max(a.r, b.r), c2: Math.max(a.c, b.c) }]
   })
-  if (cells.length) for (const m of merges) { lastRow = Math.max(lastRow, m.r2); lastCol = Math.max(lastCol, m.c2) }
+  if (cells.length || sparklines.length) for (const m of merges) { lastRow = Math.max(lastRow, m.r2); lastCol = Math.max(lastCol, m.c2) }
   const format = kid(root, 'sheetFormatPr')?.attrs ?? {}
   const width = w => Math.trunc((256 * w + Math.trunc(128 / digitWidth)) / 256 * digitWidth)
   // Without an explicit default, Excel rounds "8 digits + 5px padding" up to a multiple of 8 px.
@@ -237,19 +248,20 @@ function readSheet(xml, { xfs, digitWidth }, strings, date1904, shapes, tables) 
     autoRows.push(number(rowInfo.get(r)?.ht) === undefined && rows[r] > 0)
   }
   return {
-    root, cols: widths.slice(0, lastCol + 1), rows, autoRows, cells, merges, shapes, blockers: blockers.map(({ r, c }) => ({ r, c })), defaultCol: defaultWidth, plain: xfs[0].style,
-    showGrid: isOn(kid(kid(root, 'sheetViews'), 'sheetView')?.attrs.showGridLines ?? '1')
+    root, cols: widths.slice(0, lastCol + 1), rows, autoRows, cells, merges, shapes, sparklines, blockers: blockers.map(({ r, c }) => ({ r, c })), defaultCol: defaultWidth, plain: xfs[0].style,
+    showGrid: isOn(view?.showGridLines ?? '1')
   }
 }
 
 /** Puts a table style behind the formatting of the cells: what differs from the default style of the workbook stays. */
 function styleTable(table, cells, rowInfo, plain) {
-  const [a, b] = (table.ref ?? '').split(':').map(parseRef), rows = [], existing = new Map(cells.map(cell => [cell.r * 16384 + cell.c, cell]))
+  const [a, b] = table.area ?? (table.ref ?? '').split(':').map(parseRef), rows = [], existing = new Map(cells.map(cell => [cell.r * 16384 + cell.c, cell]))
   if (!a || !b) return
   // ponytail: a table this long cannot be drawn anyway, and must not use up the memory
   const last = Math.min(b.r, a.r + 1e6 / (b.c - a.c + 1))
   for (let r = a.r; r <= last; r++) if (!isOn(rowInfo.get(r)?.hidden)) rows.push(r)
-  paintTable(table, rows, a.c, b.c, (r, c, { font, fill, border }) => {
+  const paint = table.layers ? paintPivot : paintTable
+  paint(table, rows, a.c, b.c, (r, c, { font, fill, border }) => {
     const cell = existing.get(r * 16384 + c), own = cell?.style ?? { ...plain, fill: null, border: {} }
     const style = { ...own, font: { ...own.font }, fill: own.fill ?? fill ?? null, border: { ...own.border } }
     for (const key in font) if (own.font[key] === plain.font[key]) style.font[key] = font[key]
@@ -280,15 +292,16 @@ function readValue(c, code, strings, date1904) {
   if (v instanceof CellError) return { type: 'e', text: v.code }
   if (typeof v === 'string') return { type: 's', text: formatValue(v, code) }
   // `value` lets the renderer round General numbers to the column width, as Excel does.
-  return /^general$/i.test(code) ? { type: 'n', text: general(v), value: v } : { type: 'n', text: formatValue(v, code, date1904) }
+  return /^general$/i.test(code) ? { type: 'n', text: general(v), value: v } : { type: 'n', text: formatValue(v, code, date1904), ...(fillsCell(v, code) && { filled: true }) }
 }
 
 /** The stored values and number formats of a sheet, for conditional formats and charts. */
 function readValues(xml, { xfs }, strings, date1904) {
-  const map = new Map(), codes = new Map()
+  const map = new Map(), codes = new Map(), hiddenRows = new Set()
   let row = -1, rows = 0, cols = 0
-  parseXml(xml, 'row', node => {
+  const root = parseXml(xml, 'row', node => {
     row = Math.min(1048575, Math.max(0, number(node.attrs.r, row + 2) - 1)) | 0
+    if (isOn(node.attrs.hidden)) hiddenRows.add(row)
     let col = -1
     for (const c of kids(node, 'c')) {
       col = parseRef(c.attrs.r)?.c ?? col + 1
@@ -300,7 +313,37 @@ function readValues(xml, { xfs }, strings, date1904) {
       cols = Math.max(cols, col + 1)
     }
   })
-  return { map, codes, rows, cols }
+  const hiddenCols = new Uint8Array(16384)
+  for (const { attrs } of kids(kid(root, 'cols'), 'col')) if (isOn(attrs.hidden)) hiddenCols.fill(1, Math.max(0, number(attrs.min, 1) - 1), Math.max(0, number(attrs.max, 0)))
+  return { map, codes, rows, cols, isHidden: (r, c) => hiddenRows.has(r) || !!hiddenCols[c] }
+}
+
+/** Form controls and embedded objects of a sheet, by shape number. */
+async function loadControls(read, related, sheetXml, theme, warn) {
+  const all = new Map()
+  let states
+  for (const path of new Set(related.filter(r => r.type === 'vmlDrawing').map(r => r.path))) {
+    try {
+      const vml = await read(path)
+      if (!vml || !/ObjectType\s*=\s*["'](?!Note)/.test(vml)) continue // most of these parts have only comments
+      if (!states) {
+        const parts = new Map()
+        for (const r of related) if (r.type === 'ctrlProp') { const xml = await read(r.path); if (xml) parts.set(r.id, readState(parseXml(xml))) }
+        states = new Map()
+        for (const [tag] of sheetXml.matchAll(/<(?:\w+:)?control\s[^<>]*>/g)) {
+          const { shapeId, id } = parseXml(tag.replace(/\/?>$/, '/>')).attrs
+          if (parts.has(id)) states.set(shapeId, parts.get(id))
+        }
+      }
+      // Its text is HTML, where Excel does not close <br>.
+      const root = parseXml(vml.replace(/<br\s*\/?>/gi, '\v').replaceAll('&nbsp;', '\xa0')), targets = await relations(read, path)
+      for (const [id, control] of readControls(root, states, theme)) {
+        if (control.preview) control.preview = targets.find(r => r.id === control.preview)?.path
+        all.set(id, control)
+      }
+    } catch { warn('form controls that cannot be read are not drawn') }
+  }
+  return all
 }
 
 // ---- Workbook ----
@@ -338,27 +381,96 @@ export async function readWorkbook(data) {
 
       const related = await relations(read, target.path), drawing = related.find(r => r.type === 'drawing')?.path, drawingXml = drawing && await read(drawing)
       if (drawingXml) theme.excel2007 = /<AppVersion>12\./.test(await read('docProps/app.xml') ?? '')
-      const shapes = drawingXml ? readDrawing(parseXml(drawingXml), theme) : [], every = allShapes(shapes), charts = []
+      const controls = theme.controls = await loadControls(read, related, sheetXml, theme, warn), drawn = drawingXml ? readDrawing(parseXml(drawingXml), theme) : []
+      const shapes = [...drawn, ...[...controls.values()].filter(s => s.from)], every = [...allShapes(shapes), ...theme.pictures], charts = [], newer = [], loaded = new Map() // one picture is often used many times
+      const picture = async path => {
+        if (path && !loaded.has(path)) loaded.set(path, await read(path, true).catch(() => warn(`${path} is damaged and was left out`)))
+        return loaded.get(path)
+      }
       if (every.some(s => s.picture || s.chart)) {
-        const targets = await relations(read, drawing), loaded = new Map() // one picture is often used many times
+        const targets = await relations(read, drawing), parsed = new Map()
+        const part = async p => {
+          if (p && !parsed.has(p)) parsed.set(p, await read(p).then(xml => xml && parseXml(xml)).catch(() => warn(`${p} is damaged and was left out`)))
+          return parsed.get(p)
+        }
         for (const s of every) {
           const path = targets.find(r => r.id === (s.picture ?? s.chart))?.path
-          if (s.chart && !/\/chart$/.test(s.uri ?? '')) warn('a chart of a newer kind (waterfall, treemap, ...) is not drawn')
-          else if (s.chart) { const chartXml = path && await read(path); if (chartXml) charts.push([s, parseXml(chartXml)]) }
-          if (!s.picture) continue
-          if (path && !loaded.has(path)) loaded.set(path, await read(path, true))
-          s.picture = loaded.get(path)
+          if (s.chart && /\/chartex$/.test(s.uri ?? '')) {
+            const near = path ? await relations(read, path) : [], chart = await part(path)
+            if (chart) newer.push([s, { chart, style: await part(near.find(r => r.type === 'chartStyle')?.path), colors: await part(near.find(r => r.type === 'chartColorStyle')?.path) }])
+          } else if (s.chart && !/\/chart$/.test(s.uri ?? '')) warn('a chart of an unknown kind is not drawn')
+          else if (s.chart) { const root = await part(path); if (root) charts.push([s, root, path]) }
+          if (s.picture) s.picture = await picture(path)
         }
       }
 
-      const tables = (await Promise.all(related.filter(r => r.type === 'table').map(r => read(r.path)))).flatMap(xml => xml ? readTable(parseXml(xml), styles.tableStyle) ?? [] : [])
-      const sheet = readSheet(sheetXml, styles, strings, date1904, shapes, tables), rules = readRules(sheet.root, styles.dxfs, styles.color, styles.readDxf)
+      for (const s of every) if (s.preview) s.picture = await picture(s.preview)
+      await loadDiagrams(every.filter(s => s.diagram), drawing, { read, relations, theme, warn })
+      /** What `use` makes of the parts of a type. They only decorate the sheet, so a damaged one is left out. */
+      const decorations = async (type, use) => (await Promise.all(related.filter(r => r.type === type).map(async r => {
+        try {
+          const xml = await read(r.path)
+          return xml ? use(parseXml(xml)) ?? [] : []
+        } catch {
+          warn(`${r.path} is damaged and was left out`)
+          return []
+        }
+      }))).flat()
+      const tableRoots = await decorations('table', root => root), tables = tableRoots.flatMap(root => readTable(root, styles.tableStyle) ?? [])
+      const pivots = await decorations('pivotTable', root => readPivot(root, styles.tableStyle))
+      const sheet = readSheet(sheetXml, styles, strings, date1904, shapes, [...tables, ...pivots]), rules = readRules(sheet.root, styles.dxfs, styles.color, styles.readDxf)
+      sheet.filters = [sheet.root, ...tableRoots].flatMap(root => readFilter(root, sheet.rows, sheet.cols))
       delete sheet.root
-      const book = await makeBook(target, [...formulaTexts(rules), ...charts.flatMap(([, root]) => uncached(root))], rules.length > 0, xml => readValues(xml, styles, strings, date1904))
+      // Lists take their items from cells: from the first column of the range, on this sheet if it names none.
+      const lists = every.filter(s => s.range), local = `'${target.name.replaceAll("'", "''")}'!`
+      for (const s of lists) s.range = (s.range.includes('!') ? '' : local) + s.range.replace(/^=|^\[0\]!/g, '').replace(/(\$?[A-Z]{1,3})(\$?\d{1,7}):\$?[A-Z]{1,3}(\$?\d{1,7})$/i, '$1$2:$1$3')
+      const book = await makeBook(target, [...new Set(lists.map(s => s.range)), ...formulaTexts(rules), ...charts.flatMap(([, root]) => uncached(root)), ...newer.flatMap(([, parts]) => chartExFormulas(parts.chart)), ...sparklineTexts(sheet.sparklines)], rules.length > 0 || sheet.sparklines.length > 0, xml => readValues(xml, styles, strings, date1904))
       if (rules.length) applyRules(sheet, rules, book, target.name, warn)
-      for (const [s, root] of charts) s.model = readChart(root, theme, ref => cellsOf(ref, book), warn)
+      sheet.sparklines = fillSparklines(sheet.sparklines, book, target.name, warn)
+      for (const [s, root, chart] of charts) {
+        const from = theme.pictures.length
+        s.model = readChart(root, theme, ref => cellsOf(ref, book), warn)
+        const fills = theme.pictures.slice(from), targets = fills.length ? await relations(read, chart) : []
+        for (const f of fills) f.picture = await picture(targets.find(r => r.id === f.picture)?.path)
+      }
+      for (const [s, parts] of newer) s.model = readChartEx(parts, theme, ref => cellsOf(ref, book), warn)
+      sheet.pictures = theme.pictures.filter(f => typeof f.picture !== 'string')
+      const slicers = every.filter(s => s.kind === 'slicer')
+      if (slicers.length) {
+        await loadSlicers(slicers, { sheetParts: related, bookParts: rels, read, warn, findTable: tableFinder(xml => readValues(xml, styles, strings, date1904)), styles, date1904, unescape })
+        for (const { font } of slicers.flatMap(s => s.model ? [s.model, s.model.style.header, ...s.model.style.buttons] : [])) if (font?.name) theme.fonts.add(font.name)
+      }
+      let room = 1e6 // items in all lists together, against hostile files
+      const listed = new Map() // items by range
+      for (const s of lists) {
+        if (!listed.has(s.range)) {
+          const cells = room > 0 && cellsOf(book.names.get(s.range.split('!').at(-1).toLowerCase()) ?? s.range, book)
+          room -= cells ? cells.values.length : 1
+          listed.set(s.range, cells ? cells.values.map((v, i) => v === null ? '' : typeof v === 'boolean' ? String(v).toUpperCase() : formatValue(v, cells.codes[i], date1904)) : null)
+        }
+        s.items = listed.get(s.range) ?? s.items
+      }
       sheet.fonts = new Set([...sheet.cells.map(c => c.style.font.name), ...theme.fonts])
       return sheet
+    }
+  }
+
+  /** Gives a function that finds a table by id, on any sheet: { root, map, codes }, or null. */
+  function tableFinder(readValues) {
+    let tables
+    const values = new Map()
+    return async id => {
+      if (!tables) {
+        tables = new Map()
+        for (const s of sheets) for (const { type, path } of await relations(read, s.path)) {
+          const xml = type === 'table' && await read(path), root = xml && parseXml(xml)
+          if (root) tables.set(root.attrs.id, { root, sheet: s.path })
+        }
+      }
+      const table = tables.get(id)
+      if (!table) return null
+      if (!values.has(table.sheet)) values.set(table.sheet, readValues(await read(table.sheet) ?? '<worksheet/>'))
+      return { root: table.root, ...values.get(table.sheet) }
     }
   }
 
@@ -384,22 +496,24 @@ export async function readWorkbook(data) {
   }
 }
 
-/** { values, codes } of the cells a chart reference such as Sheet1!$B$2:$B$9 names, or null. */
+/** { values, codes, cols } of the cells a chart reference such as Sheet1!$B$2:$B$9 names, or null; cols is the width of a single block. */
 function cellsOf(ref, book) {
   const values = [], codes = []
+  let cols = 1
   for (const part of ref.replace(/^\(|\)$/g, '').match(/(?:'(?:[^']|'')*'|[^,'])+/g) ?? []) {
     const [, sheet = '', cells] = /^(?:(.*)!)?(.*)$/s.exec(part), area = parseRange(cells)
     if (!area) { const formula = book.names.get(cells.toLowerCase()); if (formula && formula !== ref && parseRange(formula.split('!').at(-1))) return cellsOf(formula, book); continue }
     const data = book.values(sheet.replace(/^'|'$/g, '').replaceAll("''", "'"))
     if (!data) continue
+    cols = values.length ? 1 : Math.min(area.c2, Math.max(data.cols - 1, area.c)) - area.c + 1
     for (let r = area.r; r <= Math.min(area.r2, Math.max(data.rows - 1, area.r)); r++) {
       for (let c = area.c; c <= Math.min(area.c2, Math.max(data.cols - 1, area.c)); c++) {
-        if (values.length >= 1e5) return { values, codes }
+        if (values.length >= 1e5) return { values, codes, cols }
         const v = data.map.get(r * 16384 + c) ?? null
         values.push(v instanceof CellError ? null : v)
         codes.push(data.codes.get(r * 16384 + c) ?? 'General')
       }
     }
   }
-  return values.length ? { values, codes } : null
+  return values.length ? { values, codes, cols } : null
 }
