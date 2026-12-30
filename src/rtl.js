@@ -43,8 +43,9 @@ export function mirror(sheet, cols, X) {
     }),
     // `first` is the column of the cell that a merge shows, now at its right end.
     merges: sheet.merges.map(m => ({ ...m, c: at(m.c2), c2: at(m.c), first: at(m.c) })),
-    ...Object.fromEntries(['blockers', 'sparklines', 'filters'].map(name => [name, sheet[name]?.map(item => ({ ...item, c: at(item.c) }))])),
+    ...Object.fromEntries(['blockers', 'sparklines', 'filters', 'marks'].map(name => [name, sheet[name]?.map(item => ({ ...item, c: at(item.c) }))])),
     shapes: sheet.shapes?.map(s => {
+      if (s.note) s = { ...s, note: { ...s.note, c: at(s.note.c) } }
       if (!s.size) return { ...s, from: { ...corner(s.to), r: s.from.r, dy: s.from.dy }, to: { ...corner(s.from), r: s.to.r, dy: s.to.dy } }
       const x = X[s.from.c] + inside(s.from) + s.shift[0]
       return { ...s, from: { ...s.from, c: 0, dx: 0 }, shift: [X.at(-1) - x - s.size[0], s.shift[1]] }

@@ -265,7 +265,7 @@ export function drawShape(ctx, s, x, y, w, h, group) {
       // Excel turns the text of a vertically flipped shape upside down, and leaves it alone in a horizontally flipped one.
       if (s.flipV && !s.turn?.level) { ctx.translate(r - l, b - t); ctx.scale(-1, -1) }
       // Text in a rectangle without a width, which some freeform shapes have, runs out of it.
-      drawTextBox(ctx, box && r <= l ? { ...s, wrap: false, inset: [0, 0, 0, 0] } : s, r - l, b - t, box ? [0, 0] : s.kind === 'ellipse' ? [w * 0.1464, h * 0.1464] : [radius * 0.2929, radius * 0.2929])
+      drawTextBox(ctx, box && r <= l ? { ...s, wrap: false, inset: [0, 0, 0, 0] } : s, r - l, b - t, box ? [0, 0] : s.kind === 'ellipse' ? [w * 0.1464, h * 0.1464] : s.note ? [0, 0] : [radius * 0.2929, radius * 0.2929])
     }
   }
   ctx.restore()
@@ -373,7 +373,7 @@ export function layoutText(ctx, text, inner, wrap = true, textWidth = levelWidth
   }
   for (const line of lines) {
     line.font = line.fonts.reduce((a, b) => shapeLineHeight(b) > shapeLineHeight(a) ? b : a)
-    line.height = shapeLineHeight(line.font)
+    line.height = line.font.height ?? shapeLineHeight(line.font)
   }
   return lines
 }

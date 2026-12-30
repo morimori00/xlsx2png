@@ -14,6 +14,7 @@ import { builtinStyle, customStyles, paintTable, readTable } from './table.js'
 import { fillSparklines, readSparklines, sparklineTexts } from './sparkline.js'
 import { builtinFormats, fillsCell, formatColor, formatsZero, formatValue, general } from './format.js'
 import { CellError, parseRange } from './formula.js'
+import { readNotes } from './notes.js'
 import { readUnderline } from './text.js'
 import { flag, isOn, kid, kids, number, parseXml } from './xml.js'
 import { loadDiagrams } from './smartart.js'
@@ -188,7 +189,7 @@ const ACROSS = /^(fill|centerContinuous)$/
 // ponytail: a row formatted from end to end must not make the picture too wide
 const MAX_ACROSS = 100
 
-function readSheet(xml, { xfs, digitWidth, color, font }, strings, rich, date1904, shapes, tables) {
+function readSheet(xml, { xfs, digitWidth, color, font }, strings, rich, date1904, shapes, tables, marks) {
   const cells = [], blockers = [], zeros = [], rowInfo = new Map(), blanks = new Map()
   let row = -1
   const root = parseXml(xml, 'row', node => {
@@ -230,13 +231,13 @@ function readSheet(xml, { xfs, digitWidth, color, font }, strings, rich, date190
 
   const sparklines = readSparklines(root, color)
   let lastRow = 0, lastCol = 0
-  for (const { r, c, across = c } of [cells, ...sparklines.map(g => g.items)].flat()) { lastRow = Math.max(lastRow, r); lastCol = Math.max(lastCol, across) }
+  for (const { r, c, across = c } of [cells, marks, ...sparklines.map(g => g.items)].flat()) { lastRow = Math.max(lastRow, r); lastCol = Math.max(lastCol, across) }
   const merges = kids(kid(root, 'mergeCells'), 'mergeCell').flatMap(({ attrs }) => {
     const [a, b] = (attrs.ref ?? '').split(':').map(parseRef)
     if (!a || !b || a.r > lastRow || a.c > lastCol) return []
     return [{ r: Math.min(a.r, b.r), c: Math.min(a.c, b.c), r2: Math.max(a.r, b.r), c2: Math.max(a.c, b.c) }]
   })
-  if (cells.length || sparklines.length) for (const m of merges) { lastRow = Math.max(lastRow, m.r2); lastCol = Math.max(lastCol, m.c2) }
+  if (cells.length || marks.length || sparklines.length) for (const m of merges) { lastRow = Math.max(lastRow, m.r2); lastCol = Math.max(lastCol, m.c2) }
   const format = kid(root, 'sheetFormatPr')?.attrs ?? {}
   const width = w => Math.trunc((256 * w + Math.trunc(128 / digitWidth)) / 256 * digitWidth)
   // Without an explicit default, Excel rounds "8 digits + 5px padding" up to a multiple of 8 px.
@@ -266,7 +267,7 @@ function readSheet(xml, { xfs, digitWidth, color, font }, strings, rich, date190
     autoRows.push(number(rowInfo.get(r)?.ht) === undefined && rows[r] > 0)
   }
   return {
-    root, cols: widths.slice(0, lastCol + 1), rows, autoRows, cells, merges, shapes, sparklines, blockers: blockers.map(({ r, c }) => ({ r, c })), defaultCol: defaultWidth, plain: xfs[0].style,
+    root, cols: widths.slice(0, lastCol + 1), rows, autoRows, cells, merges, shapes, marks, sparklines, blockers: blockers.map(({ r, c }) => ({ r, c })), defaultCol: defaultWidth, plain: xfs[0].style,
     showGrid: isOn(view?.showGridLines ?? '1'), rtl: isOn(view?.rightToLeft)
   }
 }
@@ -426,6 +427,10 @@ export async function readWorkbook(data) {
         }
       }
 
+      const texts = async type => (await Promise.all(related.filter(r => r.type === type).map(r => read(r.path).catch(() => null)))).filter(Boolean)
+      const { marks, boxes } = readNotes({ comments: await texts('comments'), threads: await texts('threadedComment'), drawings: await texts('vmlDrawing') },
+        { color: styles.color, plain: styles.xfs[0].style.font, unescape, parseRef, warn })
+      for (const box of boxes) shapes.push(box)
       for (const s of every) if (s.preview) s.picture = await picture(s.preview)
       await loadDiagrams(every.filter(s => s.diagram), drawing, { read, relations, theme, warn })
       /** What `use` makes of the parts of a type. They only decorate the sheet, so a damaged one is left out. */
@@ -440,7 +445,7 @@ export async function readWorkbook(data) {
       }))).flat()
       const tableRoots = await decorations('table', root => root), tables = tableRoots.flatMap(root => readTable(root, styles.tableStyle) ?? [])
       const pivots = await decorations('pivotTable', root => readPivot(root, styles.tableStyle))
-      const sheet = readSheet(sheetXml, styles, strings, rich, date1904, shapes, [...tables, ...pivots]), rules = readRules(sheet.root, styles.dxfs, styles.color, styles.readDxf)
+      const sheet = readSheet(sheetXml, styles, strings, rich, date1904, shapes, [...tables, ...pivots], marks), rules = readRules(sheet.root, styles.dxfs, styles.color, styles.readDxf)
       sheet.filters = [sheet.root, ...tableRoots].flatMap(root => readFilter(root, sheet.rows, sheet.cols))
       delete sheet.root
       // Lists take their items from cells: from the first column of the range, on this sheet if it names none.
@@ -472,7 +477,7 @@ export async function readWorkbook(data) {
         }
         s.items = listed.get(s.range) ?? s.items
       }
-      sheet.fonts = new Set([...sheet.cells.map(c => c.style.font.name), ...runFonts(sheet.cells), ...theme.fonts])
+      sheet.fonts = new Set([...sheet.cells.map(c => c.style.font.name), ...runFonts(sheet.cells), ...boxes.flatMap(b => b.text.flatMap(p => p.runs.map(r => r.font.name))), ...theme.fonts])
       return sheet
     }
   }

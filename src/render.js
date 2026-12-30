@@ -5,6 +5,7 @@ import { drawBar, drawIcon } from './conditional.js'
 import { drawShape } from './drawing.js'
 import { drawButton } from './filter.js'
 import { lineHeight, SCRIPTS } from './fonts.js'
+import { drawMark, drawNote } from './notes.js'
 import { drawRich, lineWidth, richHeight } from './rich.js'
 import { isRtl, mirror, startsRtl } from './rtl.js'
 import { drawSparkline } from './sparkline.js'
@@ -212,11 +213,22 @@ export function renderSheet(sheet, createCanvas, scale) {
     const { r, c } = button, m = mergeAt(r, c), top = Y[m?.r ?? r]
     if (rows[r] && cols[c]) drawButton(ctx, button, X[c], top, sheet.rtl ? Math.min(cols[c], 18) : cols[c], Y[(m?.r2 ?? r) + 1] - top)
   }
+  /** [x, y, w, h] of a cell or its merge; null where nothing is drawn. */
+  const areaOf = ({ r, c }) => {
+    const m = topLeft.get(r * 16384 + c), w = X[(m?.c2 ?? c) + 1] - X[c], h = Y[(m?.r2 ?? r) + 1] - Y[r]
+    return w > 0 && h > 0 && (m || !mergeAt(r, c)) ? [X[c], Y[r], w, h] : null
+  }
+  for (const mark of sheet.marks ?? []) { const area = areaOf(mark); if (area) drawMark(ctx, mark, area, sheet.rtl) }
   for (const s of sheet.shapes ?? []) {
     const at = ({ c, dx, r, dy }) => [X[c] + Math.min(dx, cols[c] ?? 0), Y[r] + Math.min(dy, rows[r] ?? 0)]
     const [x, y] = at(s.from)
     if (s.size) { drawShape(ctx, s, x + s.shift[0], y + s.shift[1], ...s.size); continue }
     const [x2, y2] = at(s.to)
+    if (s.note) {
+      const { r, c } = s.note, m = mergeAt(r, c), tip = [X[sheet.rtl ? m?.c ?? c : (m?.c2 ?? c) + 1] + 0.5, Y[m?.r ?? r] + 0.5]
+      drawNote(ctx, s, x + 0.5, y + 0.5, Math.max(0, x2 - x), Math.max(0, y2 - y), tip)
+      continue
+    }
     drawShape(ctx, s, x, y, Math.max(0, x2 - x), Math.max(0, y2 - y))
   }
   return canvas
