@@ -2,12 +2,13 @@ import { seriesColor } from './color.js'
 import { baseFont, drawTextBox, emu, layoutText, readFill, readFont, readLine, readText, stroke } from './drawing.js'
 import { lineHeight } from './fonts.js'
 import { formatValue, general } from './format.js'
+import { drawSurface, readSurface, scaleSurface } from './surface.js'
 import { cssFont, wrap } from './text.js'
 import { isOn, kid, kids, number } from './xml.js'
 
 // ---- Reading ----
 
-const TYPES = ['areaChart', 'barChart', 'lineChart', 'stockChart', 'scatterChart', 'bubbleChart', 'pieChart', 'doughnutChart', 'ofPieChart', 'radarChart'] // also the drawing order
+const TYPES = ['areaChart', 'barChart', 'lineChart', 'stockChart', 'scatterChart', 'bubbleChart', 'pieChart', 'doughnutChart', 'ofPieChart', 'radarChart', 'surfaceChart'] // also the drawing order
 const val = (node, name, fallback) => kid(node, name)?.attrs.val ?? (kid(node, name) ? '1' : fallback)
 /** An on/off element. Files of Excel 2007 mean "off" when they leave one out, later ones "on". */
 const on = (node, name, theme) => isOn(val(node, name, theme.excel2007 ? '0' : '1'))
@@ -115,12 +116,13 @@ export function readChart(root, theme, lookup, warn) {
     if (!/Chart$/.test(node.name)) continue
     const type = node.name.replace('3D', '')
     if (!TYPES.includes(type)) { warn(`chart type not supported: ${node.name}`); continue }
-    if (type !== node.name || type === 'ofPieChart') warn(`${node.name} is drawn as a flat ${type === 'ofPieChart' ? 'pie' : type.replace('Chart', '')} chart`)
+    if (type !== 'surfaceChart' && (type !== node.name || type === 'ofPieChart')) warn(`${node.name} is drawn as a flat ${type === 'ofPieChart' ? 'pie' : type.replace('Chart', '')} chart`)
     const pie = /pie|doughnut/i.test(type), series = kids(node, 'ser'), vary = on(node, 'varyColors', theme) && (pie || series.length === 1), labels = readLabels(kid(node, 'dLbls'), theme, font, null)
     const style = val(node, 'scatterStyle') ?? val(node, 'radarStyle')
     const context = { type, theme, font, lookup, labels, date1904, vary: vary && !['lineChart', 'scatterChart', 'radarChart'].includes(type), style, markers: type === 'lineChart' ? isOn(val(node, 'marker', '0')) : type === 'scatterChart' ? style !== 'line' && style !== 'smooth' : style === 'marker' }
     const bars = kid(node, 'upDownBars'), high = kid(node, 'hiLowLines')
     groups.push({
+      surface: type === 'surfaceChart' ? readSurface(node, chart, theme) : null,
       type, series: series.map(s => readSeries(s, context)).sort((a, b) => a.order - b.order), horizontal: val(node, 'barDir') === 'bar', grouping: val(node, 'grouping', 'standard'), filled: style === 'filled',
       gap: num(node, 'gapWidth', 150) / 100, overlap: num(node, 'overlap', 0) / 100, start: num(node, 'firstSliceAng', 0), hole: type === 'doughnutChart' ? num(node, 'holeSize', 50) / 100 : 0, bubble: num(node, 'bubbleScale', 100) / 100,
       axes: kids(node, 'axId').map(a => a.attrs.val), high: high && readLine(kid(kid(high, 'spPr'), 'ln'), theme, '#000000', 1),
@@ -148,6 +150,8 @@ export function readChart(root, theme, lookup, warn) {
 
 // ---- Drawing ----
 
+export { categoryScale, drawTitle, label, textSize, valueScale, widthOf } // for surface.js
+
 const named = (font, text) => ({ ...font, name: /[^\0-\u024f]/.test(text) ? font.ea : font.latin })
 const widthOf = (ctx, font, text) => { ctx.font = cssFont(named(font, text)); return ctx.measureText(text).width }
 
@@ -170,7 +174,7 @@ const nice = (span, count) => {
 }
 
 /** Limits and tick values of a value axis, chosen as Excel does when the file leaves them open. */
-function valueScale(axis, low, high, length) {
+function valueScale(axis, low, high, length, spare = 0.05) {
   if (!(low <= high)) [low, high] = [0, 1]
   if (axis.log > 1) {
     const at = v => Math.log(v) / Math.log(axis.log), min = axis.min > 0 ? at(axis.min) : Math.floor(at(low > 0 ? low : 1)), max = axis.max > 0 ? at(axis.max) : Math.max(min + 1, Math.ceil(at(high > 0 ? high : 10)))
@@ -184,8 +188,8 @@ function valueScale(axis, low, high, length) {
   if (min === max) max = min + 1
   if (min > max) [min, max] = [max - 1, max]
   const room = max - min, count = Math.min(10, Math.max(1, Math.floor(length / Math.max(18, lineHeight(named(axis.font, '0')) * 0.95))))
-  // Excel leaves at least 5% free beyond the data.
-  const top = axis.max === undefined && max > 0 ? max + room * 0.05 : max, bottom = axis.min === undefined && min < 0 ? min - room * 0.05 : axis.min === undefined && min > 0 ? min - room / 2 : min
+  // Excel leaves at least 5% free beyond the data, but not in surface charts.
+  const top = axis.max === undefined && max > 0 ? max + room * spare : max, bottom = axis.min === undefined && min < 0 ? min - room * spare : axis.min === undefined && min > 0 ? min - room / 2 : min
   const step = axis.major > 0 && (top - bottom) / axis.major < 1000 ? axis.major : nice(top - bottom, count)
   if (axis.max === undefined) max = Math.ceil(top / step - 1e-9) * step
   if (axis.min === undefined) min = Math.floor(bottom / step + 1e-9) * step
@@ -301,13 +305,16 @@ export function drawChart(ctx, m, w, h) {
     drawTitle(ctx, m.title, at ? at.x * w : (w - tw) / 2 - 1, at ? at.y * h : area.t, tw + 2, th, 0)
     if (!m.title.overlay) area.t += th + 5
   }
+  const surface = m.groups.find(g => g.surface)
+  if (surface) scaleSurface(m, surface, area)
   if (m.legend) drawLegend(ctx, m, area, w, h)
 
-  const round = m.groups.filter(g => /pie|doughnut/i.test(g.type)), radar = m.groups.filter(g => g.type === 'radarChart'), flat = m.groups.filter(g => !round.includes(g) && !radar.includes(g))
+  const round = m.groups.filter(g => /pie|doughnut/i.test(g.type)), radar = m.groups.filter(g => g.type === 'radarChart'), flat = m.groups.filter(g => !round.includes(g) && !radar.includes(g) && !g.surface)
   const fixed = m.layout && m.layout.w > 0 && m.layout.h > 0 && { l: m.layout.x * w, t: m.layout.y * h, r: (m.layout.x + m.layout.w) * w, b: (m.layout.y + m.layout.h) * h }
   if (flat.length) drawPlot(ctx, m, flat, fixed || area, !!fixed && m.layout.inner)
   for (const g of round) drawPie(ctx, m, g, fixed || area)
   if (radar.length) drawRadar(ctx, m, radar, fixed || area)
+  if (surface) drawSurface(ctx, m, surface, fixed || area, !!fixed && m.layout.inner)
   ctx.restore()
 }
 
@@ -315,9 +322,12 @@ export function drawChart(ctx, m, w, h) {
 function drawLegend(ctx, m, area, w, h) {
   const { font, side, layout, overlay, hidden } = m.legend, row = Math.max(lineHeight(named(font, 'あ')) * 0.9, font.size * 1.6), first = m.groups[0]
   let entries = m.groups.flatMap(g => g.series.map((s, i) => ({ g, s, text: s.name ?? `系列${i + 1}`, paint: s })))
-  if (first.series[0]?.vary) entries = first.series[0].values.map((_, i) => ({ g: first, s: first.series[0], text: first.series[0].cats?.text[i] ?? String(i + 1), paint: first.series[0].color(i) }))
+  if (first.bands) {
+    entries = first.bands.map((b, i) => ({ g: first, s: {}, text: b.text, paint: b, i }))
+    if (side !== 't' && side !== 'b') entries.reverse()
+  } else if (first.series[0]?.vary) entries = first.series[0].values.map((_, i) => ({ g: first, s: first.series[0], text: first.series[0].cats?.text[i] ?? String(i + 1), paint: first.series[0].color(i) }))
   else if (first.type === 'barChart' && (side === 'r' || side === 'l') && first.series.length === m.groups.flatMap(g => g.series).length && (first.horizontal !== /stacked/i.test(first.grouping))) entries.reverse()
-  entries = entries.map((e, i) => ({ ...e, i })).filter(e => !hidden.has(e.i))
+  entries = entries.map((e, i) => ({ i, ...e })).filter(e => !hidden.has(e.i))
   if (!entries.length) return
   const key = entries.some(e => ['lineChart', 'scatterChart', 'radarChart', 'stockChart'].includes(e.g.type)) ? 28 : 9, vertical = side === 'r' || side === 'l' || side === 'tr'
   const limit = vertical ? w * 0.4 : area.r - area.l
