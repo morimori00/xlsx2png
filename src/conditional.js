@@ -1,4 +1,5 @@
-import { formatValue } from './format.js'
+import { layerFill } from './cellfill.js'
+import { fillsCell, formatsZero, formatValue } from './format.js'
 import { CellError, compare, compile, evaluate, parseRange, percentile } from './formula.js'
 import { isOn, kid, kids, number } from './xml.js'
 
@@ -218,8 +219,9 @@ export function applyRules(sheet, rules, book, name, warn) {
       cells.push(cell = { r: state.r, c: state.c, type: 's', text: '', style: { ...sheet.plain, fill: null, border: NO_BORDER } })
     }
     const { style } = cell, value = data.map.get(key)
-    cell.style = { ...style, font: { ...style.font, ...state.font }, fill: state.fill ?? style.fill, border: { ...style.border, ...state.border } }
-    if (state.code && typeof value === 'number') { cell.text = formatValue(value, state.code, book.date1904); delete cell.value }
+    cell.style = { ...style, font: { ...style.font, ...state.font }, fill: layerFill(state.fill, style.fill), border: { ...style.border, ...state.border } }
+    if (state.code && typeof value === 'number') { cell.text = formatValue(value, state.code, book.date1904); cell.filled = fillsCell(value, state.code); delete cell.value }
+    if (state.code && 'hidden' in cell) cell.hidden = !formatsZero(state.code)
     if (state.hide && cell.text) { cell.text = ''; blockers.push({ r: state.r, c: state.c }) }
     cell.bar = state.bar
     cell.icon = state.icon

@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { createCanvas } from '@napi-rs/canvas'
 import { sheetToPng } from '../src/index.js'
 import { renderSheet } from '../src/render.js'
+import { visualOrder } from '../src/rtl.js'
 import { readWorkbook } from '../src/xlsx.js'
 import { zip } from './zip.js'
 
@@ -74,9 +75,17 @@ test('reading order: from the style, or by the first letter', () => {
     renderSheet({ cols: [100], rows: [20], autoRows: [false], cells: [cell(0, 0, text, { align, type })], merges: [], showGrid: false }, make, 1)
     return seen[0]
   }
-  for (const text of ['abc', `abc ${HEBREW}`, '12 !', `(abc) ${HEBREW}`, '\u0663 abc']) assert.equal(order(text), 'ltr', text)
-  for (const text of [HEBREW, `${HEBREW} abc`, ` 1. (${HEBREW}) abc`, 'مرحبا']) assert.equal(order(text), 'rtl', text)
+  for (const text of ['abc', `abc ${HEBREW}`, '12 !', `(abc) ${HEBREW}`, `(${HEBREW}) abc`, ` 1. ${HEBREW}`]) assert.equal(order(text), 'ltr', text)
+  for (const text of [HEBREW, `${HEBREW} abc`, 'مرحبا']) assert.equal(order(text), 'rtl', text)
   assert.deepEqual([order('abc', { readingOrder: 2 }), order(HEBREW, { readingOrder: 1 }), order('-5', { readingOrder: 2 }, 'n')], ['rtl', 'ltr', 'ltr'])
+})
+
+test('pieces with several fonts are put in the order in which they are seen', () => {
+  const order = (rtl, ...texts) => visualOrder(texts.map(text => ({ text })), rtl).map(p => p.text).join('|')
+  assert.equal(order(false, 'a', 'b'), 'a|b')
+  assert.equal(order(false, 'a', 'א', ' - ', 'ב', '!', 'c'), 'a|ב| - |א|!|c')
+  assert.equal(order(true, 'א', 'ב'), 'ב|א')
+  assert.equal(order(true, 'א', 'a', ' ', 'b', 'ב'), 'ב|a| |b|א')
 })
 
 test('text overflows to the left into the next columns, and adds some at the left edge', () => {
