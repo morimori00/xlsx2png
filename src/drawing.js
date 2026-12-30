@@ -214,10 +214,15 @@ export function drawShape(ctx, s, x, y, w, h) {
     if (s.image) {
       const [l, t, r, b] = s.crop, { width, height } = s.image
       ctx.save()
-      trace(filled)
+      if (s.image.play && s.kind === 'rect' && !s.crop.some(Boolean)) { ctx.beginPath(); ctx.rect(-1, -1, w + 2, h + 2) } // their lines may reach one pixel out
+      else trace(filled)
       ctx.clip()
       flip()
-      if (l + r < 1 && t + b < 1) ctx.drawImage(s.image, l * width, t * height, (1 - l - r) * width, (1 - t - b) * height, 0, 0, w, h)
+      if (s.image.play && l + r < 1 && t + b < 1) {
+        const fullW = w / (1 - l - r), fullH = h / (1 - t - b)
+        ctx.translate(-l * fullW, -t * fullH)
+        s.image.play(ctx, fullW, fullH)
+      } else if (l + r < 1 && t + b < 1) ctx.drawImage(s.image, l * width, t * height, (1 - l - r) * width, (1 - t - b) * height, 0, 0, w, h)
       ctx.restore()
     }
     for (const p of paths) if (p.stroke) { trace([p]); stroke(ctx, s) }

@@ -2,23 +2,27 @@ import { readWorkbook } from './xlsx.js'
 import { renderSheet } from './render.js'
 import { allShapes, imageSize } from './drawing.js'
 import { loadOfficeFonts } from './fonts.js'
+import { metafileBudget, readMetafile } from './metafile.js'
 
 const MAX_PICTURE = 1e8 // decoded pixels
 
-/** Decodes the pictures of a sheet in place. Formats a canvas cannot draw (EMF, WMF) and broken files are left out. */
-async function loadPictures(shapes, decode) {
-  const images = new Map()
+/** Decodes the pictures of a sheet in place, and collects the fonts of its metafiles. Unknown formats and broken files are left out. */
+async function loadPictures({ shapes, fonts }, decode, createCanvas) {
+  const images = new Map(), budget = metafileBudget()
   for (const s of allShapes(shapes)) {
     const [w, h] = s.picture && imageSize(s.picture) || [0, 0]
     if (w * h > 0 && w * h <= MAX_PICTURE && !images.has(s.picture)) images.set(s.picture, await decode(s.picture).catch(() => null))
+    if (s.picture && !images.has(s.picture)) images.set(s.picture, readMetafile(s.picture, createCanvas, budget))
     s.image = images.get(s.picture)
+    for (const name of s.image?.fonts ?? []) fonts.add(name)
   }
 }
 
 async function canvasFactory(model) {
   if (typeof OffscreenCanvas !== 'undefined') {
-    await loadPictures(model.shapes, bytes => createImageBitmap(new Blob([bytes])))
-    return (w, h) => new OffscreenCanvas(w, h)
+    const create = (w, h) => new OffscreenCanvas(w, h)
+    await loadPictures(model, bytes => createImageBitmap(new Blob([bytes])), create)
+    return create
   }
   const peer = '@napi-rs/canvas' // a variable, so that browser bundlers do not try to resolve it
   let napi
@@ -27,8 +31,8 @@ async function canvasFactory(model) {
   } catch (cause) {
     throw new Error('No canvas available. In Node, run: npm install @napi-rs/canvas', { cause })
   }
+  await loadPictures(model, bytes => napi.loadImage(bytes), napi.createCanvas)
   await loadOfficeFonts(napi.GlobalFonts, [...model.fonts])
-  await loadPictures(model.shapes, bytes => napi.loadImage(bytes))
   return napi.createCanvas
 }
 
