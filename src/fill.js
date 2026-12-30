@@ -2,6 +2,7 @@
 // How Office draws gradients is explained by Microsoft at https://learn.microsoft.com/en-us/answers/questions/2248059/
 import { shapeColor } from './color.js'
 import { emu, readFill } from './drawing.js'
+import { readRecolor } from './recolor.js'
 import { isOn, kid, kids, number } from './xml.js'
 
 const clamp = (n, low, high) => Math.min(high, Math.max(low, n))
@@ -41,7 +42,7 @@ export function readPaint(parent, theme, fallback = null, group = null, style = 
   if (!blip?.attrs.embed || style) return node?.name === 'blipFill' ? fallback : readFill(parent, theme, fallback, group, style)
   const tile = kid(node, 'tile')?.attrs ?? (kid(node, 'stretch') ? undefined : {}), fill = {
     kind: 'picture', upright, fallback, picture: blip.attrs.embed, crop: sides(kid(node, 'srcRect')), rect: sides(kid(kid(node, 'stretch'), 'fillRect')), dpi: number(node.attrs.dpi, 0),
-    alpha: clamp(share(kid(blip, 'alphaModFix')?.attrs.amt, 1), 0, 1),
+    ...readRecolor(blip, theme),
     tile: tile && { x: emu(tile.tx), y: emu(tile.ty), sx: Math.abs(share(tile.sx, 1)), sy: Math.abs(share(tile.sy, 1)), flip: tile.flip ?? 'none', align: tile.algn === 'ctr' ? '' : tile.algn ?? 'tl' }
   }
   theme.pictures.push(fill)

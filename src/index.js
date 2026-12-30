@@ -3,18 +3,29 @@ import { renderSheet } from './render.js'
 import { allShapes, imageSize } from './drawing.js'
 import { loadOfficeFonts } from './fonts.js'
 import { metafileBudget, readMetafile } from './metafile.js'
+import { recolor } from './recolor.js'
 
 const MAX_PICTURE = 1e8 // decoded pixels
+const MAX_RECOLORED = 5e7 // pixels of all pictures of a sheet; further ones keep their colours
 
 /** Decodes the pictures of a sheet in place, and collects the fonts of its metafiles. Unknown formats and broken files are left out. */
 async function loadPictures({ shapes, pictures, fonts }, decode, createCanvas) {
   const images = new Map(), budget = metafileBudget(), fills = new Set(pictures) // these need a bitmap
+  const recolored = new Map()
+  let left = MAX_RECOLORED
   for (const s of [...allShapes(shapes), ...pictures]) {
     const [w, h] = s.picture && imageSize(s.picture) || [0, 0]
     if (w * h > 0 && w * h <= MAX_PICTURE && !images.has(s.picture)) images.set(s.picture, await decode(s.picture).catch(() => null))
     if (s.picture && !images.has(s.picture) && !fills.has(s)) images.set(s.picture, readMetafile(s.picture, createCanvas, budget))
     s.image = images.get(s.picture)
     if (s.image?.play && fills.has(s)) s.image = null
+    // ponytail: metafiles only take the transparency; their colours would have to change command by command
+    if (s.image && !s.image.play && s.effects?.length) {
+      if (!recolored.has(s.image)) recolored.set(s.image, new Map())
+      const made = recolored.get(s.image), key = JSON.stringify(s.effects), size = s.image.width * s.image.height
+      if (!made.has(key) && size <= left) { left -= size; made.set(key, recolor(s.image, s.effects, createCanvas)) }
+      s.image = made.get(key) ?? s.image
+    }
     for (const name of s.image?.fonts ?? []) fonts.add(name)
   }
 }
