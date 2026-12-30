@@ -8,6 +8,7 @@ import { drawShadows, readShadows } from './shadow.js'
 import { cssFont, drawLines, UNITS } from './text.js'
 import { drawVertical, readTurn, turnBox, verticalLength } from './vertical.js'
 import { isOn, kid, kids, number } from './xml.js'
+import { drawDiagram } from './smartart.js'
 
 export const emu = (value, fallback = 0) => number(value, fallback) / 9525
 const clamp = (n, low, high) => Math.min(high, Math.max(low, n))
@@ -84,13 +85,14 @@ const unwrap = node => node.kids.flatMap(k => k.name === 'AlternateContent' ? ki
 const OBJECTS = ['sp', 'cxnSp', 'pic', 'graphicFrame', 'grpSp']
 const isHidden = node => node.kids.some(k => /^nv/.test(k.name) && isOn(kid(k, 'cNvPr')?.attrs.hidden))
 
-function readShape(node, theme, groupFill) {
+export function readShape(node, theme, groupFill) {
   if (isHidden(node)) return null
   const props = kid(node, node.name === 'grpSp' ? 'grpSpPr' : 'spPr'), xfrm = kid(props, 'xfrm') ?? kid(node, 'xfrm')
   const shadows = readShadows(props, kid(kid(node, 'style'), 'effectRef'), theme)
   const common = { shadows, flipH: isOn(xfrm?.attrs.flipH), flipV: isOn(xfrm?.attrs.flipV), rotation: number(xfrm?.attrs.rot, 0) / 60000, xfrm }
   if (node.name === 'graphicFrame') {
-    const data = kid(kid(node, 'graphic'), 'graphicData'), chart = kid(data, 'chart')
+    const data = kid(kid(node, 'graphic'), 'graphicData'), chart = kid(data, 'chart'), diagram = kid(data, 'relIds')
+    if (diagram) return { ...common, kind: 'diagram', diagram: diagram.attrs.dm }
     return chart && { ...common, kind: 'chart', chart: chart.attrs.id, uri: data.attrs.uri }
   }
   if (node.name === 'grpSp') {
@@ -201,6 +203,7 @@ export function drawShape(ctx, s, x, y, w, h) {
   }
   else if (s.kind === 'chart') { if (s.model) drawChart(ctx, s.model, w, h) }
   else if (s.kind === 'line') drawConnector(ctx, s, w, h)
+  else if (s.kind === 'diagram') drawDiagram(ctx, s, w, h)
   else {
     const radius = s.kind === 'roundRect' ? Math.min(w, h) * s.radius : 0
     const { box, paths } = (s.freeform ? calculate(s.freeform, w, h, 9525) : outline(s.kind, s.adjust, w, h)) ?? {

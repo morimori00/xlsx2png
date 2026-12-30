@@ -16,6 +16,17 @@ function relight(hex, change) {
   const room = x => 1 - Math.abs(2 * x - 1), k = room(l) ? room(l2) / room(l) : 0
   return toHex(rgb.map(c => l2 + (c - l) * k))
 }
+/**
+ * Changes the hue (0..6, all round) and the saturation in HSL. As measured in Excel, channels are cut off at 0 and 255, the saturation
+ * may fall below 0, and a grey, which has no hue, gets less blue than the hue 0 would give it.
+ */
+function recolor(hex, hue, saturation) {
+  const [r, g, b] = channels(hex), max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, d = max - min, room = 1 - Math.abs(2 * l - 1)
+  const chroma = saturation(d && d / room) * room
+  if (!d) return toHex([l + chroma / 2, l - chroma / 2, l - chroma * 2.5])
+  const h = (hue(max === r ? ((g - b) / d + 6) % 6 : max === g ? 2 + (b - r) / d : 4 + (r - g) / d) % 6 + 6) % 6
+  return toHex([0, 4, 2].map(n => l + chroma * (Math.min(1, Math.max(0, Math.abs((h + n) % 6 - 3) - 1)) - 0.5)))
+}
 export const applyTint = (hex, tint) => relight(hex, l => tint < 0 ? l * (1 + tint) : l * (1 - tint) + tint)
 
 export function themeColors(themeRoot) {
@@ -46,6 +57,10 @@ export function shapeColor(node, colors) {
     else if (name === 'tint') hex = mix(x => 1 - (1 - x) * Math.min(1, Math.abs(n)))
     else if (name === 'lumMod') hex = relight(hex, l => l * n)
     else if (name === 'lumOff') hex = relight(hex, l => l + n)
+    else if (name === 'hueMod') hex = recolor(hex, h => h * n, s => s)
+    else if (name === 'satMod') hex = recolor(hex, h => h, s => s * n)
+    else if (name === 'hueOff') hex = recolor(hex, h => h + number(attrs.val, 0) / 36e5, s => s)
+    else if (name === 'satOff') hex = recolor(hex, h => h, s => s + n)
     else if (name === 'alpha') alpha = toHex([n])
   }
   return `#${hex}${alpha}`.toLowerCase()

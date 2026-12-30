@@ -11,6 +11,7 @@ import { fillSparklines, readSparklines, sparklineTexts } from './sparkline.js'
 import { builtinFormats, formatColor, formatsZero, formatValue, general } from './format.js'
 import { CellError, parseRange } from './formula.js'
 import { flag, isOn, kid, kids, number, parseXml } from './xml.js'
+import { loadDiagrams } from './smartart.js'
 
 const MAX_PART = 256 * 1024 * 1024
 
@@ -359,6 +360,7 @@ export async function readWorkbook(data) {
         }
       }
 
+      await loadDiagrams(every.filter(s => s.diagram), drawing, { read, relations, theme, warn })
       /** What `use` makes of the parts of a type. They only decorate the sheet, so a damaged one is left out. */
       const decorations = async (type, use) => (await Promise.all(related.filter(r => r.type === type).map(async r => {
         try {
