@@ -2,6 +2,7 @@ import { readChart, uncached } from './chart.js'
 import { applyTint } from './color.js'
 import { applyRules, formulaTexts, readRules } from './conditional.js'
 import { allShapes, readDrawing, readTheme } from './drawing.js'
+import { readFilter } from './filter.js'
 import { digitWidth } from './fonts.js'
 import { builtinStyle, customStyles, paintTable, readTable } from './table.js'
 import { builtinFormats, formatColor, formatValue, general } from './format.js'
@@ -352,8 +353,10 @@ export async function readWorkbook(data) {
         }
       }
 
-      const tables = (await Promise.all(related.filter(r => r.type === 'table').map(r => read(r.path)))).flatMap(xml => xml ? readTable(parseXml(xml), styles.tableStyle) ?? [] : [])
+      const tableRoots = (await Promise.all(related.filter(r => r.type === 'table').map(r => read(r.path)))).flatMap(xml => xml ? parseXml(xml) : [])
+      const tables = tableRoots.flatMap(root => readTable(root, styles.tableStyle) ?? [])
       const sheet = readSheet(sheetXml, styles, strings, date1904, shapes, tables), rules = readRules(sheet.root, styles.dxfs, styles.color, styles.readDxf)
+      sheet.filters = [sheet.root, ...tableRoots].flatMap(root => readFilter(root, sheet.rows, sheet.cols))
       delete sheet.root
       const book = await makeBook(target, [...formulaTexts(rules), ...charts.flatMap(([, root]) => uncached(root))], rules.length > 0, xml => readValues(xml, styles, strings, date1904))
       if (rules.length) applyRules(sheet, rules, book, target.name, warn)

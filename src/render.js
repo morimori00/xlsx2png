@@ -1,5 +1,6 @@
 import { drawBar, drawIcon } from './conditional.js'
 import { drawShape } from './drawing.js'
+import { drawButton } from './filter.js'
 import { lineHeight, SCRIPTS } from './fonts.js'
 import { cssFont, drawLines, px, wrap } from './text.js'
 
@@ -137,6 +138,10 @@ export function renderSheet(sheet, createCanvas, scale) {
   for (const t of texts) drawText(ctx, t)
   for (const box of boxes) drawDiagonals(ctx, box)
   drawBorders(ctx, cells, { X, Y, rows, cols, mergeAt })
+  for (const button of sheet.filters ?? []) {
+    const { r, c } = button, m = mergeAt(r, c), top = Y[m?.r ?? r]
+    if (rows[r] && cols[c]) drawButton(ctx, button, X[c], top, cols[c], Y[(m?.r2 ?? r) + 1] - top)
+  }
   for (const s of sheet.shapes ?? []) {
     const at = ({ c, dx, r, dy }) => [X[c] + Math.min(dx, cols[c] ?? 0), Y[r] + Math.min(dy, rows[r] ?? 0)]
     const [x, y] = at(s.from)
