@@ -97,7 +97,7 @@ function readShape(node, theme, groupFill) {
   const blip = kid(node, 'blipFill'), crop = kid(blip, 'srcRect')?.attrs ?? {}
   const body = kid(node, 'txBody'), box = kid(body, 'bodyPr')?.attrs ?? {}, fontRef = kid(style, 'fontRef')
   return {
-    ...common, kind: node.name === 'cxnSp' || /^line$|Connector\d$/.test(kind) ? 'line' : kind,
+    ...common, kind: node.name === 'cxnSp' || /^line$|Connector\d$/.test(kind) ? 'line' : kind, preset: kind,
     adjust: Object.fromEntries(kids(kid(geometry, 'avLst'), 'gd').map(({ attrs }) => [attrs.name, number(/^val (-?\d+)$/.exec(attrs.fmla)?.[1])])),
     picture: kid(blip, 'blip')?.attrs.embed, crop: ['l', 't', 'r', 'b'].map(k => clamp(number(crop[k], 0) / 100000, 0, 1)),
     radius: clamp(number(/^val (\d+)$/.exec(kid(kid(geometry, 'avLst'), 'gd')?.attrs.fmla)?.[1], 16667) / 100000, 0, 0.5),
@@ -230,25 +230,57 @@ export function drawShape(ctx, s, x, y, w, h) {
   ctx.restore()
 }
 
-// ponytail: bent and curved connectors are drawn straight, and every arrowhead as a medium triangle
+/** The points of a line from its head to its tail. Straight but for bent and curved connectors; curves become short pieces. */
+function course({ preset, adjust, flipH, flipV }, w, h) {
+  const points = []
+  const lineTo = (x, y) => {
+    const p = [flipH ? w - x : x, flipV ? h - y : y], last = points.at(-1) ?? [Infinity, 0]
+    if (Math.hypot(p[0] - last[0], p[1] - last[1]) > 0.001) points.push(p) // a piece without a length has no direction for an arrowhead
+  }
+  let from
+  const trace = {
+    moveTo: (...p) => { lineTo(...p); from = p }, lineTo,
+    bezierCurveTo(...n) {
+      const at = (t, i) => (1 - t) ** 3 * from[i] + 3 * (1 - t) ** 2 * t * n[i] + 3 * (1 - t) * t * t * n[i + 2] + t ** 3 * n[i + 4]
+      for (let i = 1; i <= 64; i++) lineTo(at(i / 64, 0), at(i / 64, 1))
+      from = n.slice(4)
+    }
+  }
+  const bent = /^(bent|curved)Connector\d$/.test(preset) && outline(preset, adjust, w, h)
+  if (bent) bent.paths[0].trace(trace)
+  else { lineTo(0, 0); lineTo(w, h) }
+  return points
+}
+
+// ponytail: every arrowhead is drawn as a medium triangle
 function drawConnector(ctx, s, w, h) {
-  const { flipH, flipV, line, lineWidth, head, tail } = s
+  const { line, lineWidth, head, tail } = s
   if (!line || !lineWidth) return
-  const a = [flipH ? w : 0, flipV ? h : 0], b = [w - a[0], h - a[1]], length = Math.hypot(w, h)
-  if (!length) return
-  const u = [(b[0] - a[0]) / length, (b[1] - a[1]) / length], size = Math.min(length, 3 * Math.max(lineWidth, 8 / 3))
-  const along = ([px, py], d, side = 0) => [px + u[0] * d - u[1] * side, py + u[1] * d + u[0] * side]
+  const points = course(s, w, h), curved = /^curved/.test(s.preset)
+  if (points.length < 2) return
+  const length = points.reduce((sum, [x, y], i) => i ? sum + Math.hypot(x - points[i - 1][0], y - points[i - 1][1]) : 0, 0)
+  const size = Math.min(length, 3 * Math.max(lineWidth, 8 / 3))
+  /** Arrowhead at the first of `points`, along the first piece, or towards where a curve leaves the arrowhead. */
+  const arrowhead = ([tip, ...rest]) => {
+    const away = ([x, y]) => Math.hypot(x - tip[0], y - tip[1]), next = rest.find(p => !curved || away(p) >= size) ?? rest.at(-1)
+    const far = away(next) || 1, u = [(next[0] - tip[0]) / far, (next[1] - tip[1]) / far]
+    const inside = (d, side = 0) => [tip[0] + u[0] * d - u[1] * side, tip[1] + u[1] * d + u[0] * side]
+    return { corners: [tip, inside(size, size / 2), inside(size, -size / 2)], start: inside(size / 2), hidden: 1 + (curved ? Math.max(0, rest.findIndex(p => away(p) > size / 2)) : 0) }
+  }
+  const a = head && arrowhead(points), b = tail && arrowhead(points.toReversed())
+  // Stop inside the arrowhead, so that its tip stays sharp.
+  if (a) points.splice(0, a.hidden, a.start)
+  if (b) points.splice(-b.hidden, b.hidden, b.start)
   ctx.beginPath()
-  ctx.moveTo(...along(a, head ? size / 2 : 0)) // stop inside the arrowhead, so that its tip stays sharp
-  ctx.lineTo(...along(b, tail ? -size / 2 : 0))
+  ctx.moveTo(...points[0])
+  for (const p of points.slice(1)) ctx.lineTo(...p)
   stroke(ctx, s)
   ctx.fillStyle = line
-  for (const [on, tip, d] of [[head, a, size], [tail, b, -size]]) {
-    if (!on) continue
+  for (const { corners } of [a, b].filter(Boolean)) {
     ctx.beginPath()
-    ctx.moveTo(...tip)
-    ctx.lineTo(...along(tip, d, size / 2))
-    ctx.lineTo(...along(tip, d, -size / 2))
+    ctx.moveTo(...corners[0])
+    ctx.lineTo(...corners[1])
+    ctx.lineTo(...corners[2])
     ctx.fill()
   }
 }
