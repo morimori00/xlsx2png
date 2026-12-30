@@ -41,15 +41,15 @@ const red = (r, g, b) => r > 200 && g < 100 && b < 100
 test('reads the runs of shared and inline strings', async () => {
   const runs = r('a ') + r('b', `<b/><i val="0"/><u/><strike/><sz val="14"/>${RED}<rFont val="Times New Roman"/>`) + r('', RED) + '<rPh sb="0" eb="1"><t>x</t></rPh>'
   const { cells, fonts } = await read(`<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="inlineStr"><is>${runs}</is></c><c r="C1" t="s"><v>1</v></c></row>`, `<si>${runs}</si><si>${r('plain')}</si>`)
-  const want = [{ text: 'a ', font: null }, { text: 'b', font: { name: 'Times New Roman', size: 14, bold: true, italic: false, strike: true, underline: true, color: '#ff0000' } }]
+  const want = [{ text: 'a ', font: null }, { text: 'b', font: { name: 'Times New Roman', size: 14, bold: true, italic: false, strike: true, underline: true, color: '#ff0000', script: undefined } }]
   assert.deepEqual([cells[0].text, cells[0].runs, cells[1].runs, cells[2].runs], ['a b', want, want, undefined])
   assert.ok(fonts.has('Times New Roman'))
 })
 
-test('a run has its own style, or that of the cell if it names none', async () => {
-  const sheet = await read(shared, `<si>${r('one')}${r('two', '<sz val="11"/>')}${r('three', '<b/>')}</si>`, `<font><b/><sz val="20"/>${RED}<name val="Times New Roman"/></font>`)
+test('a run has its own style and what it leaves out from the standard font, or that of the cell if it has none', async () => {
+  const sheet = await read(shared.replace('t="s"', 't="s" s="1"'), `<si>${r('one')}${r('two', '<sz val="11"/>')}${r('three', '<b/>')}</si>`, `<font><sz val="10"/><name val="Arial"/></font><font><b/><sz val="20"/>${RED}<name val="Times New Roman"/></font>`)
   const [{ parts }] = richLines(createCanvas(1, 1).getContext('2d'), sheet.cells[0]), style = i => { const { name, size, bold, color } = parts[i].font; return [name, size, bold, color] }
-  assert.deepEqual([style(0), style(1), style(2)], [['Times New Roman', 20, true, '#ff0000'], ['Times New Roman', 11, false, '#000000'], ['Times New Roman', 20, true, '#000000']])
+  assert.deepEqual([style(0), style(1), style(2)], [['Times New Roman', 20, true, '#ff0000'], ['Arial', 11, false, '#000000'], ['Arial', 10, true, '#000000']])
 })
 
 test('runs are drawn one after the other, in their colours', async () => {
@@ -93,11 +93,11 @@ test('text over the edge: overflow, shrinking', async () => {
   assert.ok(small.right > 50 && small.right < 71 && small.bottom - small.top < long.bottom - long.top, JSON.stringify(small))
 })
 
-test('conditional formats and tables change the runs, text formats drop them', async () => {
+test('conditional formats and tables change only the runs in the font of the cell, text formats drop all', async () => {
   const { cells } = await (await readWorkbook(await readFile(new URL('samples/rich-text.xlsx', import.meta.url)))).sheet(0), ctx = createCanvas(1, 1).getContext('2d')
   const colors = (row, col) => richLines(ctx, cells.find(cell => cell.r === row && cell.c === col))[0].parts.map(part => part.font.color)
-  assert.deepEqual(colors(3, 5), ['#0000ff', '#0000ff', '#0000ff'])
-  assert.deepEqual(colors(12, 5), ['#ffffff', '#ffffff'])
+  assert.deepEqual(colors(3, 5), ['#ff0000', '#0000ff', '#000000'])
+  assert.deepEqual(colors(12, 5), ['#ffffff', '#000000'])
   assert.deepEqual(colors(13, 5), ['#ff0000', '#000000'])
   const formatted = cells.find(cell => cell.r === 4 && cell.c === 5)
   assert.deepEqual([formatted.text, formatted.runs], ['red/bold pcs', undefined])
@@ -109,6 +109,23 @@ test('bad runs end in a sane default', async () => {
   assert.deepEqual([a.font.name, a.font.size, a.font.color, b.font.size, b.font.underline, b.font.bold, c.font.size], ['Arial', 11, '#000000', 11, false, false, 409])
   const many = await read(shared, `<si>${(r('x', RED) + r('y ')).repeat(4000)}</si>`, undefined, '<alignment wrapText="1"/>')
   assert.equal(ink(many).height, 3 + 546)
+})
+
+test('superscript in a part of the text is raised', async () => {
+  const size = '<sz val="20"/><rFont val="Arial"/>', at = async script => ink(await read(shared, `<si>${r('m', size)}${r('H', `<vertAlign val="${script}"/>${size}${RED}`)}</si>`), red)
+  const [up, level, down] = [await at('superscript'), await at('baseline'), await at('subscript')]
+  assert.ok(up.bottom < level.bottom - 5 && down.bottom > level.bottom + 1, JSON.stringify([up, level, down]))
+  assert.ok(up.bottom - up.top < level.bottom - level.top - 5)
+})
+
+test('many cells with many fonts, and long words, are drawn in reasonable time', async () => {
+  const start = performance.now(), wrapped = '<alignment wrapText="1"/>'
+  const cells = Array.from({ length: 300 }, (_, i) => `<row r="${i + 1}"><c r="A${i + 1}" t="s"><v>0</v></c></row>`).join('')
+  renderSheet(await read(cells, `<si>${(r('x', RED) + r('y ')).repeat(4000)}</si>`, undefined, wrapped), createCanvas, 0.05)
+  for (const align of [wrapped, '<alignment wrapText="1" textRotation="90"/>']) renderSheet(await read(cells, `<si>${r('x'.repeat(16000), RED)}${r('a b '.repeat(4000))}</si>`, undefined, align), createCanvas, 0.05)
+  // The same for text with one font.
+  renderSheet(await read(cells, `<si><t>${'x'.repeat(16000)}${'a b '.repeat(4000)}</t></si>`, undefined, wrapped), createCanvas, 0.05)
+  assert.ok(performance.now() - start < 20000)
 })
 
 test('the sample is drawn', async () => {

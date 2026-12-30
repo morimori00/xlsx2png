@@ -1,22 +1,24 @@
-import { lineHeight } from './fonts.js'
-import { cssFont, drawLines, UNITS } from './text.js'
+import { wraps } from './align.js'
+import { lineHeight, SCRIPTS } from './fonts.js'
+import { cssFont, drawLines, px, readUnderline, UNITS } from './text.js'
 import { flag, kid, kids, number } from './xml.js'
 
 const PAD = 3 // px between the cell edge and its text, as in render.js
 
 /**
  * Runs of an <si> or <is> whose joined text is `text`: [{ text, font }], or undefined if all of it looks like its cell.
- * font is null for a run in the font of the cell. Name and size may be missing in it; whatever else a run leaves out is off.
+ * font is null for a run in the font of the cell. Name and size that another run leaves out are those of the standard font of the
+ * workbook, as in Excel for Mac; whatever else is missing is off.
  */
-export function readRuns(node, text, color, unescape) {
+export function readRuns(node, text, { color, font: standard }, unescape) {
   const runs = (node?.kids ?? []).filter(k => k.name === 't' || k.name === 'r').map(k => {
-    const props = kid(k, 'rPr'), size = number(kid(props, 'sz')?.attrs.val, 0), u = kid(props, 'u')
+    const props = kid(k, 'rPr'), size = number(kid(props, 'sz')?.attrs.val, 0), script = kid(props, 'vertAlign')?.attrs.val
     return {
       text: unescape(k.name === 't' ? k.text : kids(k, 't').map(t => t.text).join('')),
       font: props ? {
-        name: kid(props, 'rFont')?.attrs.val || undefined, size: size > 0 ? Math.min(409, size) : undefined,
+        name: kid(props, 'rFont')?.attrs.val || standard.name, size: size > 0 ? Math.min(409, size) : standard.size,
         bold: flag(props, 'b'), italic: flag(props, 'i'), strike: flag(props, 'strike'),
-        underline: !!u && u.attrs.val !== 'none', color: color(kid(props, 'color')) ?? '#000000'
+        underline: readUnderline(kid(props, 'u')), color: color(kid(props, 'color')) ?? '#000000', script: SCRIPTS[script] ? script : undefined
       } : null
     }
   }).filter(run => run.text)
@@ -28,20 +30,19 @@ export const runFonts = cells => [...new Set(cells.map(cell => cell.runs))].flat
 
 /**
  * The runs of a cell with complete fonts. They are worked out when needed: many cells can share one long string.
- * `over` are fonts of a table style, which change what is as in the `plain` font, and of conditional formats, which change all.
+ * As in Excel for Mac, tables and conditional formats only change those in the font of the cell.
  * `ratio` shrinks the runs to fit; the font of the cell itself is then already smaller.
  */
-const cellRuns = ({ runs, over = [], style }, ratio) => runs.map(run => {
-  const own = run.font, font = { ...style.font, ...own, name: own?.name ?? style.font.name, size: own?.size ? Math.max(1, own.size * ratio) : style.font.size }
-  if (own) for (const o of over) for (const key in o.font) if (!o.plain || font[key] === o.plain[key]) font[key] = o.font[key]
+const cellRuns = ({ runs, style }, ratio) => runs.map(run => {
+  const own = run.font, font = own ? { ...own, size: Math.max(1, own.size * ratio) } : style.font
   return { text: run.text, font, css: cssFont(font) }
 })
 
 /**
  * Lines of a cell with runs: [{ parts: [{ text, font, css, width }], width, font (the highest one), height }]. Without `width` all
- * is one line; Infinity breaks at line feeds only. `letters`: that many letters, one per line.
+ * is one line; Infinity breaks at line feeds only. Lines far below `room` px are left out. `letters`: that many letters, one per line.
  */
-export function richLines(ctx, cell, { width, letters, ratio = 1 } = {}) {
+export function richLines(ctx, cell, { width, letters, ratio = 1, room = Infinity } = {}) {
   const runs = cellRuns(cell, ratio), starts = [], before = [0]
   const measure = (run, text) => { ctx.font = run.css; return ctx.measureText(text).width }
   let text = ''
@@ -65,26 +66,31 @@ export function richLines(ctx, cell, { width, letters, ratio = 1 } = {}) {
   }
 
   const ranges = []
-  if (letters !== undefined) for (const { 0: letter, index } of text.slice(0, letters).matchAll(/[^\n]\p{M}*/gu)) ranges.push([index, index + letter.length])
+  if (letters !== undefined) for (const { 0: letter, index } of text.slice(0, letters).matchAll(/.\p{M}*/gsu)) ranges.push([index, index + letter.length])
   else if (width === undefined) ranges.push([0, text.length])
   else {
     // The rules of wrap() in text.js. A run is only a change of font: a word can go on in the next one.
+    const max = room / 4 + 2
     let at = 0
     for (const paragraph of text.split('\n')) {
-      let start = at, end = at
+      if (ranges.length > max) break
+      let start = at, end = at, last = 0
       for (const { 0: unit, index } of paragraph.matchAll(UNITS)) {
+        if (ranges.length > max) break
         const from = at + index, to = from + unit.length
-        if (start < end && widthOf(start, trimmed(start, to)) > width) {
+        if (start < end && width < Infinity && widthOf(start, trimmed(start, to)) > width) {
           ranges.push([start, trimmed(start, end)])
           start = to - unit.trimStart().length
         }
         end = to
-        while (end - start > 1 && widthOf(start, trimmed(start, end)) > width) {
+        // Far more than the last line held is too much, without measuring it.
+        while (end - start > 1 && ranges.length <= max && width < Infinity && (last && end - start > 2 * last + 16 || widthOf(start, trimmed(start, end)) > width)) {
           const next = i => i + (text.codePointAt(i) > 0xffff ? 2 : 1)
           let cut = next(start)
           while (cut < end && widthOf(start, next(cut)) <= width) cut = next(cut)
           if (cut >= end) break
           ranges.push([start, cut])
+          last = cut - start
           start = cut
         }
       }
@@ -115,15 +121,15 @@ export function lineWidth(ctx, cell) {
 export function richHeight(ctx, cell, width, turned) {
   const { align, font } = cell.style, sum = lines => lines.reduce((total, line) => total + line.height, 0)
   if (turned === 'stacked') return sum(richLines(ctx, cell, { letters: 546, width: Infinity }))
-  if (turned) return Math.ceil(richLines(ctx, cell, { width: align.wrap ? Infinity : undefined }).reduce((max, line) => Math.max(max, line.width), 0)) + 2 * PAD
-  return Math.max(lineHeight(font), sum(richLines(ctx, cell, { width: align.wrap ? width - 2 * PAD - align.indent * 9 : undefined })))
+  if (turned) return Math.ceil(richLines(ctx, cell, { width: wraps(align) ? Infinity : undefined }).reduce((max, line) => Math.max(max, line.width), 0)) + 2 * PAD
+  return Math.max(lineHeight(font), sum(richLines(ctx, cell, { width: wraps(align) ? width - 2 * PAD - align.indent * (align.h === 'distributed' ? 18 : 9) : undefined, room: 546 })))
 }
 
 /** Draws a cell with runs that layoutText of render.js has placed. */
 export function drawRich(ctx, box) {
   const { x, y, w, boxH, h, indent, left, right, turn, ratio, style: { align } } = box
-  const wraps = align.wrap || (!turn && (align.h === 'justify' || align.h === 'distributed'))
-  const lines = richLines(ctx, box, align.rotation === 255 ? { letters: Math.ceil(boxH), width: Infinity } : { ratio, width: wraps ? Math.max(1, w - 2 * PAD - indent) : undefined })
+  // ponytail: justified and distributed lines with several fonts are not spread
+  const lines = richLines(ctx, box, align.rotation === 255 ? { letters: Math.ceil(boxH), width: Infinity } : { ratio, room: boxH, width: wraps(align) ? box.inner ?? Math.max(1, w - 2 * PAD - indent) : undefined })
   const total = lines.reduce((sum, line) => sum + line.height, 0)
   ctx.save()
   if (turn) { ctx.translate(turn[0], turn[1]); ctx.rotate(turn[2]) }
@@ -131,19 +137,21 @@ export function drawRich(ctx, box) {
   ctx.rect(left, y, right - left, boxH)
   ctx.clip()
   ctx.textAlign = 'left'
-  let ty = align.v === 'top' ? y + 1 : align.v === 'bottom' ? y + boxH - total : y + (boxH - total) / 2
+  let ty = align.v === 'top' || align.v === 'justify' ? y + 1 : align.v === 'bottom' ? y + boxH - total : y + (boxH - total) / 2
   if (total > boxH && lines.length > 1) ty = y + 1 // keep the first line readable when the row is too low
   for (const { parts, width, font, height } of lines) {
     if (ty > y + boxH) break
-    ctx.font = cssFont(font)
+    const full = { ...font, script: undefined }, room = font.script === 'subscript' ? 0 : height - lineHeight(full) // superscript needs more above
+    ctx.font = cssFont(full)
     const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } = ctx.measureText('0')
-    const base = ty + (height - ascent - descent) / 2 + ascent // one baseline for all runs, placed for the highest font
+    const base = ty + room + (height - room - ascent - descent) / 2 + ascent // one baseline for all runs, placed for the highest font
     let tx = h === 'left' ? x + PAD + indent : h === 'right' ? x + w - PAD - indent - width : x + w / 2 + 0.5 - width / 2
     for (const part of parts) {
       ctx.font = part.css
       ctx.fillStyle = part.font.color
-      ctx.fillText(part.text, tx, base)
-      drawLines(ctx, part.font, tx, base, part.width)
+      const { script } = part.font, at = script ? base - SCRIPTS[script].rise * px({ ...part.font, script: undefined }) : base
+      ctx.fillText(part.text, tx, at)
+      drawLines(ctx, part.font, tx, at, part.width)
       tx += part.width
     }
     ty += height
