@@ -90,6 +90,15 @@ test('stacked series have their error bars at the top of their part', () => {
   near(stacked('percentStacked'), [[99, 44, 100, 56]])
 })
 
+// As measured in Excel for Mac 16.94.
+test('in a stack, statistics are about the sums, and bars beyond 100% extend the axis', () => {
+  const stacked = (grouping, low, high, errors, scale = LIMITS) => draw('barChart', `<barDir val="col"/><grouping val="${grouping}"/>${ser(low)}${ser(high, errors)}<overlap val="100"/>`, { scale })
+  // Sums 4, 6, 8: 6 +/- 2; their standard error is 1.15.
+  near(stacked('stacked', [1, 5, 2], [3, 1, 6], err('stdDev', 1)), [[32, 20, 33, 59], [99, 20, 100, 59], [166, 20, 167, 59]])
+  near(stacked('stacked', [1, 5, 2], [3, 1, 6], err('stdErr', 1)), [[32, 48, 33, 71], [99, 28, 100, 51], [166, 8, 167, 31]])
+  near(stacked('percentStacked', [4], [4], err('percentage', 20), ''), [[99, 27, 100, 39]]) // 90% to 110% of an axis that ends at 150%
+})
+
 test('an open axis makes room for the error bars', () => {
   const top = errors => { const [bar] = column([6], errors, { scale: '' }); return bar }
   // 0..14 instead of 0..7: 6 + 6 = 12 is inside.
@@ -101,7 +110,7 @@ test('on a logarithmic axis nothing goes below zero', () => {
 })
 
 test('bad values do not stop the chart', () => {
-  for (const e of ['<errBars/>', err('nonsense', 'abc'), err('stdDev', 'NaN'), err('stdErr', 1e308), err('percentage', '1e308'), err('cust', 1), err('cust', 1, { more: '<plus><numLit><ptCount val="99999999999"/></numLit></plus><minus/>' }), err('fixedVal', 1, { sides: 'x', dir: 'z' }), err('fixedVal', 1).repeat(1000)]) {
+  for (const e of ['<errBars/>', err('nonsense', 'abc'), err('valueOf', 1), err('__proto__', 1), err('stdDev', 'NaN'), err('stdErr', 1e308), err('percentage', '1e308'), err('cust', 1), err('cust', 1, { more: '<plus><numLit><ptCount val="99999999999"/></numLit></plus><minus/>' }), err('fixedVal', 1, { sides: 'x', dir: 'z' }), err('fixedVal', 1).repeat(1000)]) {
     for (const type of ['barChart', 'lineChart', 'areaChart', 'scatterChart', 'bubbleChart', 'stockChart', 'pieChart', 'radarChart']) for (const scale of ['', LIMITS]) draw(type, ser([5, null], e) + ser([], e), { scale })
   }
   near(column([5], err('nonsense', 'abc')), [[99, 40, 100, 59]])

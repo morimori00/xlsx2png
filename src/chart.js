@@ -410,7 +410,7 @@ function drawPlot(ctx, m, groups, area, inner) {
       for (const v of reach(false)) { lows.push(v); highs.push(v) }
       const least = a => a.reduce((x, y) => Math.min(x, y), Infinity), most = a => a.reduce((x, y) => Math.max(x, y), -Infinity)
       const percent = p.groups.every(g => g.grouping === 'percentStacked')
-      p.ys = valueScale(percent ? { ...p.y, max: p.y.max ?? 1, min: p.y.min ?? (least(lows) < 0 ? -1 : 0) } : p.y, least(lows), most(highs), p.swap ? wide / 2.5 : tall)
+      p.ys = valueScale(percent ? { ...p.y, max: p.y.max ?? (most(highs) > 1.000001 ? undefined : 1), min: p.y.min ?? (least(lows) < -1.000001 ? undefined : least(lows) < 0 ? -1 : 0) } : p.y, least(lows), most(highs), p.swap ? wide / 2.5 : tall)
       p.yCode = p.y.code ?? (percent ? '0%' : series.find(s => s.codes.length)?.codes[0] ?? 'General')
       if (p.scatter) {
         const xs = series.flatMap(s => s.values.map((_, i) => xValue(s, i))).filter(v => v !== null).concat(reach(true))

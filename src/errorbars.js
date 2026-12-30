@@ -23,15 +23,16 @@ export function readErrorBars(series, type, theme, read) {
  * `unit(i)` is how much of the axis a value of 1 takes (not 1 in charts stacked to 100%).
  */
 export function errorSpans({ kind, amount, sides }, values, places, log, unit = () => 1) {
-  const known = values.filter(v => v !== null), n = known.length, mean = known.reduce((a, v) => a + v / n, 0), deviation = n > 1 ? Math.sqrt(known.reduce((a, v) => a + (v - mean) ** 2, 0) / (n - 1)) : 0
-  const lengthOf = { percentage: v => v * amount / 100, stdDev: () => deviation * amount, stdErr: () => deviation / Math.sqrt(n) * amount }[kind] ?? (() => amount)
+  // Statistics are about the places on the axis, so in a stack about the sums: as measured in Excel for Mac 16.94.
+  const known = places.filter((p, i) => values[i] !== null && typeof p === 'number'), n = known.length, mean = known.reduce((a, v) => a + v / n, 0), deviation = n > 1 ? Math.sqrt(known.reduce((a, v) => a + (v - mean) ** 2, 0) / (n - 1)) : 0
+  const statistic = kind === 'stdDev' ? deviation * amount : kind === 'stdErr' ? deviation / Math.sqrt(n) * amount : null
   return values.map((v, i) => {
     if (v === null || typeof places[i] !== 'number') return null
     // Excel puts standard deviations around the mean of the series, not around each point.
-    const from = places[i] + (kind === 'stdDev' ? (mean - v) * unit(i) : 0), ends = []
+    const from = kind === 'stdDev' ? mean : places[i], ends = []
     for (const [sign, custom] of sides) {
       // One custom value is for all points; a negative one turns the bar round.
-      const length = custom ? custom[custom.length === 1 ? 0 : i] : lengthOf(v), end = from + sign * length * unit(i)
+      const length = custom ? custom[custom.length === 1 ? 0 : i] : statistic ?? (kind === 'percentage' ? v * amount / 100 : amount), end = from + sign * length * (statistic === null ? unit(i) : 1)
       if (typeof length === 'number' && Number.isFinite(end)) ends.push(log && end <= 0 ? from : end)
     }
     return ends.length ? [from, ends] : null
