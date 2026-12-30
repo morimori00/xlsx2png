@@ -152,7 +152,7 @@ function readStyles(root, theme) {
       style: {
         font: fonts[fontId] ?? fonts[0], fill: fills[fillId] ?? null,
         border: borders[borderId] ?? { left: null, right: null, top: null, bottom: null },
-        align: { h: a.horizontal ?? 'general', v: a.vertical ?? 'bottom', wrap: isOn(a.wrapText), indent: number(a.indent, 0), ...(number(a.textRotation, 0) && { rotation: +a.textRotation }), ...(shrinks(a) && { shrink: true }), ...(evenEnds(a) && { lastLine: true }) }
+        align: { h: a.horizontal ?? 'general', v: a.vertical ?? 'bottom', wrap: isOn(a.wrapText), indent: number(a.indent, 0), ...(number(a.textRotation, 0) && { rotation: +a.textRotation }), ...(shrinks(a) && { shrink: true }), ...(evenEnds(a) && { lastLine: true }), ...(/^[12]$/.test(a.readingOrder) && { readingOrder: +a.readingOrder }) }
       }
     }
   })
@@ -267,7 +267,7 @@ function readSheet(xml, { xfs, digitWidth, color, font }, strings, rich, date190
   }
   return {
     root, cols: widths.slice(0, lastCol + 1), rows, autoRows, cells, merges, shapes, sparklines, blockers: blockers.map(({ r, c }) => ({ r, c })), defaultCol: defaultWidth, plain: xfs[0].style,
-    showGrid: isOn(view?.showGridLines ?? '1')
+    showGrid: isOn(view?.showGridLines ?? '1'), rtl: isOn(view?.rightToLeft)
   }
 }
 

@@ -1,5 +1,6 @@
 import { wraps } from './align.js'
 import { lineHeight, SCRIPTS } from './fonts.js'
+import { visualOrder } from './rtl.js'
 import { cssFont, drawLines, px, readUnderline, UNITS } from './text.js'
 import { flag, kid, kids, number } from './xml.js'
 
@@ -127,7 +128,7 @@ export function richHeight(ctx, cell, width, turned) {
 
 /** Draws a cell with runs that layoutText of render.js has placed. */
 export function drawRich(ctx, box) {
-  const { x, y, w, boxH, h, indent, left, right, turn, ratio, style: { align } } = box
+  const { x, y, w, boxH, h, indent, left, right, turn, ratio, rtl, style: { align } } = box
   // ponytail: justified and distributed lines with several fonts are not spread
   const lines = richLines(ctx, box, align.rotation === 255 ? { letters: Math.ceil(boxH), width: Infinity } : { ratio, room: boxH, width: wraps(align) ? box.inner ?? Math.max(1, w - 2 * PAD - indent) : undefined })
   const total = lines.reduce((sum, line) => sum + line.height, 0)
@@ -137,6 +138,7 @@ export function drawRich(ctx, box) {
   ctx.rect(left, y, right - left, boxH)
   ctx.clip()
   ctx.textAlign = 'left'
+  if (rtl) ctx.direction = 'rtl'
   let ty = align.v === 'top' || align.v === 'justify' ? y + 1 : align.v === 'bottom' ? y + boxH - total : y + (boxH - total) / 2
   if (total > boxH && lines.length > 1) ty = y + 1 // keep the first line readable when the row is too low
   for (const { parts, width, font, height } of lines) {
@@ -146,7 +148,7 @@ export function drawRich(ctx, box) {
     const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } = ctx.measureText('0')
     const base = ty + room + (height - room - ascent - descent) / 2 + ascent // one baseline for all runs, placed for the highest font
     let tx = h === 'left' ? x + PAD + indent : h === 'right' ? x + w - PAD - indent - width : x + w / 2 + 0.5 - width / 2
-    for (const part of parts) {
+    for (const part of visualOrder(parts, !!rtl)) {
       ctx.font = part.css
       ctx.fillStyle = part.font.color
       const { script } = part.font, at = script ? base - SCRIPTS[script].rise * px({ ...part.font, script: undefined }) : base
