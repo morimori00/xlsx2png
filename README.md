@@ -69,7 +69,7 @@ All 60 built-in table styles and custom ones, with header and total rows, banded
 
 ### Shapes, groups and pictures
 
-All preset and freeform shapes of Excel (rectangles, block arrows, flowchart symbols, stars, callouts, ...), lines, connectors, arrows and text boxes with their fills, gradients, outlines, dashes and shadows; SmartArt and form controls; groups, also nested, turned, flipped and scaled; PNG, JPEG and GIF pictures. Text in shapes breaks into lines where Excel breaks it, Japanese punctuation rules included. [shapes.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/shapes.xlsx)
+All preset and freeform shapes of Excel (rectangles, block arrows, flowchart symbols, stars, callouts, ...), lines, connectors, arrows and text boxes with their fills, gradients, outlines, dashes and shadows; SmartArt and form controls; groups, also nested, turned, flipped and scaled; PNG, JPEG and GIF pictures, also recoloured or transparent. Text in shapes breaks into lines where Excel breaks it, Japanese punctuation rules included. [shapes.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/shapes.xlsx)
 
 ![Shapes, grouped shapes and pictures](https://raw.githubusercontent.com/morimori00/xlsx2png/main/docs/samples/shapes.png)
 

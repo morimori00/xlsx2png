@@ -6,6 +6,7 @@ import { fillShape, readPaint, readStyleFill } from './fill.js'
 import { shapeLineHeight } from './fonts.js'
 import { flatten, readFreeform } from './freeform.js'
 import { calculate, outline } from './outline.js'
+import { readRecolor } from './recolor.js'
 import { drawShadows, readShadows } from './shadow.js'
 import { drawSlicer } from './slicer.js'
 import { cssFont, drawLines, UNITS } from './text.js'
@@ -14,6 +15,7 @@ import { isOn, kid, kids, number } from './xml.js'
 import { drawDiagram } from './smartart.js'
 
 export const emu = (value, fallback = 0) => number(value, fallback) / 9525
+
 const clamp = (n, low, high) => Math.min(high, Math.max(low, n))
 
 // ---- Reading ----
@@ -118,7 +120,7 @@ export function readShape(node, theme, groupFill) {
   return {
     ...common, freeform, kind: freeform ? 'freeform' : node.name === 'cxnSp' || /^line$|Connector\d$/.test(kind) ? 'line' : kind, preset: kind,
     adjust: Object.fromEntries(kids(kid(geometry, 'avLst'), 'gd').map(({ attrs }) => [attrs.name, number(/^val (-?\d+)$/.exec(attrs.fmla)?.[1])])),
-    picture: kid(blip, 'blip')?.attrs.embed, crop: ['l', 't', 'r', 'b'].map(k => clamp(number(crop[k], 0) / 100000, 0, 1)),
+    picture: kid(blip, 'blip')?.attrs.embed, ...readRecolor(kid(blip, 'blip'), theme), crop: ['l', 't', 'r', 'b'].map(k => clamp(number(crop[k], 0) / 100000, 0, 1)),
     radius: clamp(number(/^val (\d+)$/.exec(kid(kid(geometry, 'avLst'), 'gd')?.attrs.fmla)?.[1], 16667) / 100000, 0, 0.5),
     fill: readPaint(props, theme, readStyleFill(kid(style, 'fillRef'), theme), groupFill), ...readLine(ln, theme, styled('lnRef'), theme.lines[number(kid(style, 'lnRef')?.attrs.idx, 0) - 1]),
     head: readEnd(kid(ln, 'headEnd')), tail: readEnd(kid(ln, 'tailEnd')),
@@ -247,6 +249,7 @@ export function drawShape(ctx, s, x, y, w, h, group) {
       else trace(filled)
       ctx.clip(rule)
       flip()
+      ctx.globalAlpha = s.alpha ?? 1
       if (s.image.play && l + r < 1 && t + b < 1) {
         const fullW = w / (1 - l - r), fullH = h / (1 - t - b)
         ctx.translate(-l * fullW, -t * fullH)
