@@ -100,7 +100,8 @@ export function renderSheet(sheet, createCanvas, scale) {
       continue
     } else if (turned) {
       measure.font = cssFont(font)
-      const longest = turnedLines(measure, type, text, align, Infinity).reduce((max, line) => Math.max(max, measure.measureText(line).width), 0)
+      // The start of a long line is enough to fill the highest row.
+      const longest = turnedLines(measure, type, text, align, Infinity).reduce((max, line) => Math.max(max, measure.measureText(line.slice(0, 4000)).width), 0)
       rows[r] = Math.min(546, Math.max(rows[r], Math.ceil(longest) + 2 * PAD + (align.v === 'distributed' ? align.indent * 18 : 0)))
       continue
     } else if (wraps(align) && (align.wrap || type !== 'n')) {

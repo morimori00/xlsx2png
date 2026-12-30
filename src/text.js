@@ -41,6 +41,7 @@ function filler(ctx, width) {
 
 /** The lines of a text that is `width` wide, but no more than about `max` of them. */
 export function wrap(ctx, text, width, max = Infinity) {
+  if (width === Infinity) return text.split('\n').slice(0, max).map(line => line.trimEnd())
   const lines = [], fits = filler(ctx, width)
   for (const paragraph of text.split('\n')) {
     if (lines.length >= max) break
