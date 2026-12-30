@@ -105,3 +105,22 @@ test('reads the trendlines of a workbook, with labels edited by hand', async () 
   assert.deepEqual([...new Set(trends.map(t => t.type))].sort(), ['exp', 'linear', 'log', 'movingAvg', 'poly', 'power'])
   assert.deepEqual(trends.at(-1).note.lines, [[['Edited: 2x', false], ['1', true]]])
 })
+test('the categories of a forecast are outside of the groups of a multi-level axis', () => {
+  const trend = '<trendline><trendlineType val="linear"/><forward val="2"/></trendline>', points = list => list.map((v, i) => v === null ? '' : `<pt idx="${i}"><v>${v}</v></pt>`).join('')
+  const model = readChart(parseXml(`<chartSpace><chart><autoTitleDeleted val="1"/><plotArea><layout><manualLayout><layoutTarget val="inner"/><x val="0"/><y val="0"/><w val="1"/><h val="0.5"/></manualLayout></layout><barChart><ser><idx val="0"/>${trend}
+    <cat><multiLvlStrRef><multiLvlStrCache><ptCount val="4"/><lvl>${points(['a', 'b', 'c', 'd'])}</lvl><lvl>${points(['North', null, null, 'South'])}</lvl></multiLvlStrCache></multiLvlStrRef></cat><val><numLit><ptCount val="4"/>${points([1, 2, 3, 4])}</numLit></val></ser><axId val="1"/><axId val="2"/></barChart>
+    <catAx><axId val="1"/><axPos val="b"/></catAx><valAx><axId val="2"/><axPos val="l"/><crossBetween val="between"/></valAx></plotArea></chart></chartSpace>`), theme, () => null, () => {})
+  const ctx = createCanvas(600, 200).getContext('2d'), at = {}, { fillText } = ctx
+  ctx.fillText = (text, x, y) => { at[text] = ctx.getTransform().e; fillText.call(ctx, text, x, y) }
+  drawChart(ctx, model, 600, 200)
+  near(at.North, 150, 1) // over three of six categories
+  near(at.South, 350, 1) // over one, although it is the last group
+})
+test('very many trendlines through very many points are not all drawn', () => {
+  const start = performance.now(), values = Array.from({ length: 5e4 }, (_, i) => i % 7), trend = '<trendline><trendlineType val="poly"/><order val="6"/></trendline>'
+  const ser = `<ser>${trend.repeat(50)}<val><f>A</f></val></ser>`
+  const model = readChart(parseXml(`<chartSpace><chart><plotArea><scatterChart>${ser.repeat(5)}<axId val="1"/><axId val="2"/></scatterChart><valAx><axId val="1"/><axPos val="b"/></valAx><valAx><axId val="2"/></valAx></plotArea></chart></chartSpace>`), theme, () => ({ values, codes: [] }), () => {})
+  assert.equal(model.groups[0].series[4].trends.length, 50)
+  drawChart(createCanvas(200, 100).getContext('2d'), model, 200, 100)
+  assert.ok(performance.now() - start < 5000)
+})
