@@ -129,6 +129,18 @@ test('bad metafiles are left out or drawn in part, in a bounded time', () => {
   assert.ok(budget.left < 0 && budget.left > -10)
 })
 
+test('wide pens, large letters and clipping count as much as they cost', () => {
+  const zigzag = polygon(...Array.from({ length: 2000 }, (_, i) => [i % 2 ? 100 : 0, i % 100]).flat())
+  const clip = Buffer.concat([rec(33), rec(59), rect(0, 0, 99, 99), rec(60), rec(67, u32(1)), rect(0, 0, 9, 9), rec(34, i32(-1))])
+  for (const [name, records] of Object.entries({
+    pens: [noBrush, pen(1, 'ff0000', 60), ...Array(3000).fill(zigzag)], letters: [font(1, -100), ...Array(3000).fill(text(0, 0, 'W'.repeat(200), 1))], clips: Array(30000).fill(clip)
+  })) {
+    const start = performance.now()
+    draw(emf(...records), 1500, 1500)
+    assert.ok(performance.now() - start < 20000, `${name}: ${Math.round(performance.now() - start)} ms`)
+  }
+})
+
 test('a workbook with an EMF picture', async () => {
   const xml = (name, body) => `<${name} xmlns:r="r">${body}</${name}>`, rels = (type, target) => `<Relationships><Relationship Id="rId1" Type="x/${type}" Target="${target}"/></Relationships>`
   const book = zip({

@@ -143,7 +143,7 @@ function device(ctx, w, h, { frame, perMm, window }, wmf, createCanvas, budget) 
     ctx.restore()
     ctx.save()
     applied = dc.clip
-    for (const c of applied) { spend(c.path.length); trace(c.path); ctx.clip(c.rule) }
+    for (const c of applied) { spend(c.path.length + w * h * zoom / 1e5); trace(c.path); ctx.clip(c.rule) }
   }
   function clip(shape, mode, rule = 'nonzero') {
     const { clip } = dc
@@ -181,7 +181,7 @@ function device(ctx, w, h, { frame, perMm, window }, wmf, createCanvas, budget) 
     const lengths = kind === 7 ? pen.lengths.map(n => n * (pen.style & 0x10000 ? scale : 1)) : pen?.style & 0x10000 ? WIDE[kind]?.map(n => n * wide) : wide < 1.5 ? THIN[kind] : null
     const dash = lengths?.reduce((sum, n) => sum + n, 0) >= 1 ? lengths : []
     const area = Math.min(w, r - l + wide) * Math.min(h, b - t + wide)
-    if (dc.op === 11 || !p.length || !spend(p.length / 3 + area * zoom / 1e4 + length * Math.sqrt(zoom) / (dash.length ? 20 : 1000))) return
+    if (dc.op === 11 || !p.length || !spend(p.length / 3 + area * zoom / 1e4 + length * Math.sqrt(zoom) / (dash.length ? 20 : 1000) + Math.min(length, FAR) * wide * zoom / 3e4)) return
     applyClip()
     ctx.globalCompositeOperation = op ?? 'source-over'
     ctx.imageSmoothingEnabled = false
@@ -338,7 +338,7 @@ function device(ctx, w, h, { frame, perMm, window }, wmf, createCanvas, budget) 
       const turned = chain(chain(dc.world, [Math.abs(sx), 0, 0, Math.abs(sy), 0, 0]), [w / frame[2], 0, 0, h / frame[3], 0, 0]), scale = scaleOf(turned)
       if (area && options & 2) paint(api.rects([area]), { color: dc.back }, null, null)
       // ponytail: glyph numbers mean nothing without the very font
-      if (options & 16 || !pieces.length || !(scale > 0) || !spend(20 + pieces.length * 5)) return
+      if (options & 16 || !pieces.length || !(scale > 0) || !spend(20 + pieces.length * (5 + Math.min((font.height * scale) ** 2, w * h) * zoom / 1e4))) return
       if (dc.align & 1) [x, y] = dc.pos
       applyClip()
       within(() => {

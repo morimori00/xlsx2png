@@ -7,13 +7,14 @@ import { metafileBudget, readMetafile } from './metafile.js'
 const MAX_PICTURE = 1e8 // decoded pixels
 
 /** Decodes the pictures of a sheet in place, and collects the fonts of its metafiles. Unknown formats and broken files are left out. */
-async function loadPictures({ shapes, fonts }, decode, createCanvas) {
-  const images = new Map(), budget = metafileBudget()
-  for (const s of allShapes(shapes)) {
+async function loadPictures({ shapes, pictures, fonts }, decode, createCanvas) {
+  const images = new Map(), budget = metafileBudget(), fills = new Set(pictures) // these need a bitmap
+  for (const s of [...allShapes(shapes), ...pictures]) {
     const [w, h] = s.picture && imageSize(s.picture) || [0, 0]
     if (w * h > 0 && w * h <= MAX_PICTURE && !images.has(s.picture)) images.set(s.picture, await decode(s.picture).catch(() => null))
-    if (s.picture && !images.has(s.picture)) images.set(s.picture, readMetafile(s.picture, createCanvas, budget))
+    if (s.picture && !images.has(s.picture) && !fills.has(s)) images.set(s.picture, readMetafile(s.picture, createCanvas, budget))
     s.image = images.get(s.picture)
+    if (s.image?.play && fills.has(s)) s.image = null
     for (const name of s.image?.fonts ?? []) fonts.add(name)
   }
 }
