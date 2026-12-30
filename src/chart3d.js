@@ -1,9 +1,10 @@
-import { drawLabels, label, labelOf, labelText, widthOf } from './chart.js'
+import { drawLabels, label, labelOf, labelText, wholeShares, widthOf } from './chart.js'
 import { readFill, readLine, stroke } from './drawing.js'
 import { isOn, kid } from './xml.js'
 
 const clamp = (n, low, high) => Math.min(high, Math.max(low, n))
 const RAD = Math.PI / 180
+const MAX_SOLIDS = 100000 // in one chart: many series can show the same cells
 
 // ---- Reading ----
 
@@ -142,7 +143,8 @@ export function drawPlot3d(ctx, m, scene, pairs, axes, labels) {
   if (swap) lower(view.side); else side(view.side)
 
   // Solids stand in rows, categories and layers, so they can be sorted along one axis after the other: the farthest first.
-  const solids = [], [c, v] = swap ? [1, 0] : [0, 1], limit = at(ground, ground, 0)[v], above = camera[v] > limit
+  // ponytail: beyond the limit the rest is left out
+  const solids = [], full = () => solids.length >= MAX_SOLIDS, [c, v] = swap ? [1, 0] : [0, 1], limit = at(ground, ground, 0)[v], above = camera[v] > limit
   for (const p of pairs) for (const g of p.groups) {
     /** World point for a place on the category axis, a value and a depth. */
     const point = (t, value, z) => {
@@ -155,7 +157,7 @@ export function drawPlot3d(ctx, m, scene, pairs, axes, labels) {
       solids.push(layer === 'cut' ? { key: [gap(2), -1, 0], under: !above, draw } : { key: [gap(2), gap(c), layer ?? gap(v)], under: (a[v] + b[v]) / 2 < limit - 1e-9, draw })
     }
     const row = k => { const [a, b, z] = rowOf(scene, g, k); return names?.reverse ? [1 - b, 1 - a, 1 - z] : [a, b, z] }
-    if (g.type === 'barChart') addBars(ctx, scene, g, p, point, row, add, labels); else addAreas(ctx, scene, g, p, point, row, add, labels, m.blanks)
+    if (g.type === 'barChart') addBars(ctx, scene, g, p, point, row, add, full, labels); else addAreas(ctx, scene, g, p, point, row, add, full, labels, m.blanks)
   }
   solids.sort((a, b) => b.key[0] - a.key[0] || b.key[1] - a.key[1] || b.key[2] - a.key[2])
   for (const s of solids) if (s.under === above) s.draw()
@@ -197,16 +199,16 @@ export function drawPlot3d(ctx, m, scene, pairs, axes, labels) {
 
 const ROUND = /^(cylinder|cone)/, POINTED = /^(cone|pyramid)/
 
-function addBars(ctx, scene, g, p, point, row, add, labels) {
-  const stacked = /stacked/i.test(g.grouping), n = clusterOf(g), slot = 1 / p.xs.count, width = slot / (n + g.gap), low = p.ys.min, high = p.ys.max, base = low > 0 ? low : high < 0 ? high : 0
+function addBars(ctx, scene, g, p, point, row, add, full, labels) {
+  const stacked = /stacked/i.test(g.grouping), n = clusterOf(g), slot = 1 / p.xs.count, width = slot / (n + g.gap), low = p.ys.min, high = p.ys.max, base = low > 0 ? low : high < 0 ? high : 0, many = p.xs.count * g.series.length
   // The top of the stack in a category, for shapes that end in a point there, and the furthest one of all.
   const tops = [{}, {}], most = [0, 0]
   for (const spans of g.spans) spans.forEach((s, i) => { if (s) { const k = s[1] < 0 ? 1 : 0; tops[k][i] = Math.max(tops[k][i] ?? 0, Math.abs(s[1])); most[k] = Math.max(most[k], Math.abs(s[1])) } })
   g.series.forEach((s, k) => {
-    const [z0, z1, middle] = row(k), shape = s.shape ?? g.shape, corners = ROUND.test(shape) ? p.xs.count > 500 ? 4 : p.xs.count > 50 ? 12 : 36 : 4
+    const [z0, z1, middle] = row(k), shape = s.shape ?? g.shape, corners = ROUND.test(shape) ? many > 500 ? 4 : many > 50 ? 12 : 36 : 4
     g.spans[k].forEach((span, i) => {
       const slotAt = p.xs.slot(i)
-      if (!span || slotAt === null) return
+      if (!span || slotAt === null || full()) return
       const start = slotAt * slot + width * (g.gap / 2 + (n > 1 ? k : 0)), from = stacked ? span[0] : base, to = span[1], style = s.color(i)
       if (Math.max(from, to) < low || Math.min(from, to) > high) return
       const down = to < 0 ? 1 : 0, end = /ToMax$/.test(shape) ? most[down] : stacked ? tops[down][i] : Math.abs(to)
@@ -234,9 +236,10 @@ function addBars(ctx, scene, g, p, point, row, add, labels) {
 }
 
 /** Areas are slabs with a depth, lines ribbons. */
-function addAreas(ctx, scene, g, p, point, row, add, labels, blanks) {
+function addAreas(ctx, scene, g, p, point, row, add, full, labels, blanks) {
   const base = p.ys.min > 0 ? p.ys.min : p.ys.max < 0 ? p.ys.max : 0, stacked = /stacked/i.test(g.grouping), camera = scene.camera, higher = camera[scene.swap ? 0 : 1] > 0 ? -1 : 1
   g.series.forEach((s, k) => {
+    if (full()) return
     const [z0, z1, middle] = row(k), spots = []
     g.spans[k].forEach((span, i) => {
       const slot = p.xs.slot(i), empty = s.values[i] === null
@@ -282,7 +285,7 @@ export function drawPie3d(ctx, m, g, area) {
   const outside = s.values.some((_, i) => { const l = labelOf(s, i); return labelText(l, s, i, 0) && l.position === 'outEnd' }) ? 24 : 2, most = 1 + s.values.reduce((a, _, i) => Math.max(a, off(i)), 0)
   // ponytail: no source says how thick the disc is at 100%; 0.3 of the radius is an estimate
   const thick = 0.3 * (height ?? 1) * Math.cos(tilt), radius = Math.max(1, Math.min((wide / 2 - outside) / most, (high - 2 * outside) / (2 * most * flat + thick))), drop = radius * thick
-  const cx = (area.l + area.r) / 2, cy = (area.t + area.b - drop) / 2, sum = s.values.reduce((a, v) => a + Math.max(0, v ?? 0), 0), slices = [], walls = [], labels = []
+  const cx = (area.l + area.r) / 2, cy = (area.t + area.b - drop) / 2, sum = s.values.reduce((a, v) => a + Math.max(0, v ?? 0), 0), whole = wholeShares(s.values), slices = [], walls = [], labels = []
   let angle = turn - Math.PI / 2
   s.values.forEach((v, i) => {
     if (!(v > 0)) return
@@ -327,7 +330,7 @@ export function drawPie3d(ctx, m, g, area) {
     ctx.closePath()
     paint(style, 1)
     stroke(ctx, style)
-    const l = labelOf(s, i), text = labelText(l, s, i, s.values[i] / sum)
+    const l = labelOf(s, i), text = labelText(l, s, i, s.values[i] / sum, whole[i])
     if (!text) continue
     const cos = Math.cos(middle), sin = Math.sin(middle), widest = Math.max(...text.split('\n').map(t => widthOf(ctx, l.font, t))), fits = (to - from) * radius * 0.65 > widest
     const beyond = l.position === 'outEnd' || ((l.position ?? 'bestFit') === 'bestFit' && !fits), at = beyond ? radius + 12 : radius * (l.position === 'inEnd' ? 0.8 : 0.6)

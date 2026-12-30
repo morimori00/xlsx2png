@@ -106,3 +106,20 @@ test('bad values end in a chart, not in an error', () => {
     }
   }
 })
+test('names that only look like a 3-D chart are reported', () => {
+  for (const name of ['scatter3DChart', 'bubble3DChart', '3Dbar3DChart', 'doughnut3DChart', '__proto__3DChart']) {
+    const warnings = []
+    assert.equal(readChart(parseXml(`<chartSpace><chart><plotArea><${name.replace(/^\W*(3|_)/, 'x$1')}>${ser(0, 'FF0000', [1])}</${name.replace(/^\W*(3|_)/, 'x$1')}></plotArea></chart></chartSpace>`), readTheme(null), () => null, m => warnings.push(m)), null)
+    assert.match(warnings[0], /not supported/)
+  }
+})
+test('there is a limit to the solids of a chart, and its data table is reported', () => {
+  const values = Array.from({ length: 2e4 }, () => 1), warnings = []
+  const model = readChart(parseXml(`<chartSpace><chart>${view(15, 20)}<plotArea><bar3DChart><grouping val="stacked"/>${`<ser>${'<val><numRef><f>A</f></numRef></val>'}</ser>`.repeat(40)}<axId val="1"/><axId val="2"/></bar3DChart>${axes()}<dTable/></plotArea></chart></chartSpace>`), readTheme(null), () => ({ values, codes: [] }), m => warnings.push(m))
+  assert.deepEqual(warnings, ['the data table of a 3-D chart is not drawn'])
+  const ctx = createCanvas(200, 100).getContext('2d'), { fill } = ctx
+  let faces = 0
+  ctx.fill = () => { faces++; if (faces % 1000 === 0) fill.call(ctx) }
+  drawChart(ctx, model, 200, 100)
+  assert.ok(faces > 1000 && faces <= 600010, String(faces))
+})
