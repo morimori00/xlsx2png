@@ -1,6 +1,7 @@
-import { drawShape, readFill, readLine, readShape, stroke } from './drawing.js'
+import { allShapes, drawShape, readFill, readLine, readShape, stroke } from './drawing.js'
 import { isOn, kid, kids, number, parseXml } from './xml.js'
 
+const MAX_SHAPES = 20000 // drawn in all diagrams of a sheet: many frames can show the same large one
 const node = (name, attrs, ...kids) => ({ name, attrs, kids, text: '' })
 const without = (parent, name) => ({ ...parent, kids: parent.kids.filter(k => k.name !== name) })
 
@@ -34,9 +35,15 @@ function plainShapes(shape) {
 export async function loadDiagrams(diagrams, drawing, { read, relations, theme, warn }) {
   if (!diagrams.length) return
   const targets = await relations(read, drawing), partOf = id => targets.find(r => r.id === id)?.path, loaded = new Map(), images = new Map()
+  let left = MAX_SHAPES
   for (const s of diagrams) {
-    if (!loaded.has(s.diagram)) loaded.set(s.diagram, await readParts(partOf(s.diagram)))
-    Object.assign(s, loaded.get(s.diagram))
+    if (!loaded.has(s.diagram)) {
+      const parts = await readParts(partOf(s.diagram)).catch(() => { warn('a damaged SmartArt diagram is not drawn'); return {} })
+      loaded.set(s.diagram, [parts, allShapes(parts.kids ?? []).length])
+    }
+    const [parts, count] = loaded.get(s.diagram)
+    if ((left -= count) < 0) { warn('SmartArt diagrams with too many shapes are not drawn'); return }
+    Object.assign(s, parts)
   }
 
   async function readParts(dataPath) {

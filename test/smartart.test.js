@@ -76,6 +76,14 @@ test('without a stored drawing a diagram is left out with one warning', async ()
   }
 })
 
+test('a damaged diagram, and more shapes than anyone can see, are left out', async () => {
+  const list = await warnings(async () => assert.equal((await pixels(book('', { parts: { 'diagrams/drawing.xml': '<s:drawing><s:spTree>' } })))(40, 40), 'ffffff'))
+  assert.deepEqual(list, ['xlsx2png: a damaged SmartArt diagram is not drawn'])
+  const many = shape(xfrm(0, 0, 9, 9), RED).repeat(1500), counts = []
+  await warnings(async () => { const { shapes } = await (await readWorkbook(book(many, { frames: frame().repeat(20) }))).sheet(0); counts.push(shapes.filter(s => s.kids).length) })
+  assert.deepEqual(counts, [13])
+})
+
 test('bad values end in a sane default', async () => {
   const bad = '<s:sp/><s:sp><s:spPr/><s:txBody/><s:txXfrm/></s:sp><s:grpSp/><s:unknown/>' + shape('<a:xfrm rot="x"><a:off x="y"/><a:ext cx="1e999" cy="-5"/></a:xfrm>', '<a:blipFill/>', text('t', '<a:xfrm rot="NaN"/>'))
   const at = await pixels(book(`${bad}<s:grpSp><s:grpSpPr>${xfrm(0, 0, 50, 50).replace('</a:xfrm>', '<a:chOff x="0" y="0"/><a:chExt cx="100" cy="100"/></a:xfrm>')}</s:grpSpPr><s:sp><s:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="50" cy="100"/></a:xfrm>${RED}</s:spPr></s:sp></s:grpSp>`))
@@ -89,7 +97,11 @@ test('colours in steps: offsets of hue and saturation', () => {
   const near = (a, b) => assert.ok([1, 3, 5].every(i => Math.abs(parseInt(a.slice(i, i + 2), 16) - parseInt(b.slice(i, i + 2), 16)) <= 1), `${a} ${b}`)
   near(color('A5A5A5', off(2710599, 100000, -14706)), '#ffc000') // what Office writes for the way from one accent to another
   near(color('5B9BD5', off(-6758543, -17419, -11765)), '#70ad47')
-  assert.deepEqual([color('ED7D31', off(0, 0, 0)), color('FF0000', off('x', 'y', 0)), color('FF0000', off(-600000, 0, 0)), color('FFFFFF', off(9e99, 9e99, 0))], ['#ed7d31', '#ff0000', '#ff0000', '#ffffff'])
+  assert.deepEqual([color('ED7D31', off(0, 0, 0)), color('FF0000', off('x', 'y', 0)), color('FFFFFF', off(9e99, 9e99, 0))], ['#ed7d31', '#ff0000', '#ffffff'])
+  // As measured in Excel for Mac 16.94: the hue goes all round, and channels end at 0 and 255 before the next step.
+  near(color('C04040', '<a:hueOff val="-7200000"/>'), '#4040c0'); near(color('4040C0', '<a:hueMod val="50000"/>'), '#40c040')
+  near(color('C04040', '<a:satMod val="150000"/>'), '#e02020'); near(color('C04040', '<a:satMod val="50000"/>'), '#a06060')
+  near(color('9BBB59', off(2710599, 100000, -14706)), '#00b400')
 })
 
 test('the sample draws all of its diagrams', async () => {
