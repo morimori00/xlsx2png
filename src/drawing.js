@@ -2,6 +2,7 @@ import { drawChart } from './chart.js'
 import { shapeColor, themeColors } from './color.js'
 import { shapeLineHeight } from './fonts.js'
 import { outline } from './outline.js'
+import { drawDiagram } from './smartart.js'
 import { cssFont, drawLines, UNITS } from './text.js'
 import { isOn, kid, kids, number } from './xml.js'
 
@@ -79,12 +80,13 @@ const unwrap = node => node.kids.flatMap(k => k.name === 'AlternateContent' ? ki
 const OBJECTS = ['sp', 'cxnSp', 'pic', 'graphicFrame', 'grpSp']
 const isHidden = node => node.kids.some(k => /^nv/.test(k.name) && isOn(kid(k, 'cNvPr')?.attrs.hidden))
 
-function readShape(node, theme, groupFill) {
+export function readShape(node, theme, groupFill) {
   if (isHidden(node)) return null
   const props = kid(node, node.name === 'grpSp' ? 'grpSpPr' : 'spPr'), xfrm = kid(props, 'xfrm') ?? kid(node, 'xfrm')
   const common = { flipH: isOn(xfrm?.attrs.flipH), flipV: isOn(xfrm?.attrs.flipV), rotation: number(xfrm?.attrs.rot, 0) / 60000, xfrm }
   if (node.name === 'graphicFrame') {
-    const data = kid(kid(node, 'graphic'), 'graphicData'), chart = kid(data, 'chart')
+    const data = kid(kid(node, 'graphic'), 'graphicData'), chart = kid(data, 'chart'), diagram = kid(data, 'relIds')
+    if (diagram) return { ...common, kind: 'diagram', diagram: diagram.attrs.dm }
     return chart && { ...common, kind: 'chart', chart: chart.attrs.id, uri: data.attrs.uri }
   }
   if (node.name === 'grpSp') {
@@ -190,6 +192,7 @@ export function drawShape(ctx, s, x, y, w, h) {
   ctx.translate(-w / 2, -h / 2)
   if (s.kind === 'group') for (const k of s.kids) drawShape(ctx, k, k.box[0] * w, k.box[1] * h, k.box[2] * w, k.box[3] * h)
   else if (s.kind === 'chart') { if (s.model) drawChart(ctx, s.model, w, h) }
+  else if (s.kind === 'diagram') drawDiagram(ctx, s, w, h)
   else if (s.kind === 'line') drawConnector(ctx, s, w, h)
   else {
     // ponytail: an outline of its own (custGeom, freehand) becomes its bounding box

@@ -16,6 +16,13 @@ function relight(hex, change) {
   const room = x => 1 - Math.abs(2 * x - 1), k = room(l) ? room(l2) / room(l) : 0
   return toHex(rgb.map(c => l2 + (c - l) * k))
 }
+/** Adds to the hue (in 60000ths of a degree, held between 0 and 360 degrees) and the saturation of HSL. */
+function recolor(hex, hue, saturation) {
+  const [r, g, b] = channels(hex), max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, d = max - min
+  const h = !d ? 0 : max === r ? ((g - b) / d + 6) % 6 : max === g ? 2 + (b - r) / d : 4 + (r - g) / d, h2 = Math.min(6, Math.max(0, h + hue / 36e5))
+  const chroma = Math.min(1, Math.max(0, (d && d / (1 - Math.abs(2 * l - 1))) + saturation)) * (1 - Math.abs(2 * l - 1))
+  return toHex([0, 4, 2].map(n => { const k = (h2 + n) % 6; return l + chroma * (Math.min(1, Math.max(0, Math.abs(k - 3) - 1)) - 0.5) }))
+}
 export const applyTint = (hex, tint) => relight(hex, l => tint < 0 ? l * (1 + tint) : l * (1 - tint) + tint)
 
 export function themeColors(themeRoot) {
@@ -46,6 +53,8 @@ export function shapeColor(node, colors) {
     else if (name === 'tint') hex = mix(x => 1 - (1 - x) * Math.min(1, Math.abs(n)))
     else if (name === 'lumMod') hex = relight(hex, l => l * n)
     else if (name === 'lumOff') hex = relight(hex, l => l + n)
+    else if (name === 'hueOff') hex = recolor(hex, number(attrs.val, 0), number(kid(c, 'satOff')?.attrs.val, 0) / 100000) // at once: a grey has no hue to keep
+    else if (name === 'satOff' && !kid(c, 'hueOff')) hex = recolor(hex, 0, n)
     else if (name === 'alpha') alpha = toHex([n])
   }
   return `#${hex}${alpha}`.toLowerCase()
