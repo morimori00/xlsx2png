@@ -1,4 +1,5 @@
 import { repeat, stretches, stretchLines, wraps } from './align.js'
+import { angledHeight, angleOf, drawAngled, fillLeaning, layoutAngled, leaningBoxes, leanOf } from './angle.js'
 import { fillPainter } from './cellfill.js'
 import { drawBar, drawIcon } from './conditional.js'
 import { drawShape } from './drawing.js'
@@ -20,7 +21,7 @@ const DASH = { hair: [1, 1], dotted: [2, 2], dashDotDot: [6, 2, 2, 2, 2, 2], das
 const thickness = s => s === 'double' || s === 'thick' ? 3 : /^(medium|slant)/.test(s) ? 2 : 1
 const dashes = s => DASH[s] ?? DASH[s.replace(/^(medium|slant)D/, 'd')]
 
-/** 'up' or 'down' for text turned by 90 degrees, 'stacked' for upright letters below each other. Other angles are drawn level. */
+/** 'up' or 'down' for text turned by 90 degrees, 'stacked' for upright letters below each other; not for the other angles, see angle.js. */
 const direction = align => ({ 90: 'up', 180: 'down', 255: 'stacked' })[align.rotation]
 
 /** Text for a number in `width` px: as is, General rounded to fit, or "###". */
@@ -92,7 +93,11 @@ export function renderSheet(sheet, createCanvas, scale) {
   for (const cell of cells) {
     const { r, c, type, text, style: { font, align } } = cell
     if (!sheet.autoRows[r] || !text || !cols[c] || mergeAt(r, c)) continue
-    const turned = direction(align)
+    const turned = direction(align), angle = angleOf(align)
+    if (angle) {
+      rows[r] = Math.min(546, Math.max(rows[r], angledHeight(measure, cell, angle)))
+      continue
+    }
     if (cell.runs) { rows[r] = Math.min(546, Math.max(rows[r], richHeight(measure, cell, cols[c], turned))); continue }
     let lines = 1
     if (turned === 'stacked') {
@@ -111,15 +116,8 @@ export function renderSheet(sheet, createCanvas, scale) {
     }
     rows[r] = Math.min(546, Math.max(rows[r], lines * (lineHeight(font) + underlineRoom(font))))
   }
-  const [width, height] = checkSize()
   const Y = [0]
   for (const h of rows) Y.push(Y.at(-1) + h)
-
-  const canvas = createCanvas(width, height), ctx = canvas.getContext('2d')
-  ctx.fillStyle = '#ffffff'
-  ctx.fillRect(0, 0, width, height)
-  ctx.scale(scale, scale)
-  ctx.translate(1, 1) // room for borders on the outer edge
 
   // Boxes to draw: every visible cell, with merges folded into their top-left cell.
   const boxes = []
@@ -131,25 +129,56 @@ export function renderSheet(sheet, createCanvas, scale) {
     if (box.w > 0 && box.h > 0) boxes.push(box)
   }
 
+  let end = 0 // right end of the text at an angle and of the cells that lean with it
+  for (const box of boxes) {
+    const angle = angleOf(box.style.align)
+    if (!angle) continue
+    if (box.text && !box.hidden) {
+      const [a, b] = box.m ? [box.c, box.c2] : reach(box), { r, c, c2, style: { border } } = box, beside = (r, c, side) => cellAt(r, c)?.style.border[side]
+      const bordered = !box.m && !!(border.left || border.right || border.top || border.bottom || beside(r, c - 1, 'right') || beside(r, c2 + 1, 'left') || beside(r - 1, c, 'bottom') || beside(r + 1, c, 'top'))
+      box.angled = layoutAngled(measure, { ...box, bordered, x: X[a], w: X[b + 1] - X[a] }, angle)
+    }
+    end = Math.max(end, box.x + box.w + leanOf(box), box.angled?.right ?? 0)
+  }
+  // ponytail: the columns of a right-to-left sheet are already in their places, so there is no more room at its right
+  if (!sheet.rtl) addColumns(sheet, cols, X, MAX_SIDE / scale - 3, sheet.cols.length + MAX_EXTRA_COLS, end)
+  const [width, height] = checkSize()
+
+  const canvas = createCanvas(width, height), ctx = canvas.getContext('2d')
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(0, 0, width, height)
+  ctx.scale(scale, scale)
+  ctx.translate(1, 1) // room for borders on the outer edge
+
+  // Between the ends of a leaning cell there are no vertical lines but its own: r * 16384 + column right of the line.
+  const leaning = leaningBoxes(boxes), slanted = new Set()
+  for (const { r, c, x, w, lean: { own, left, right } } of leaning) {
+    if (!own) continue
+    const from = Math.min(x, x + left), to = Math.max(x + w, x + w + right)
+    for (let i = c; i >= 0 && X[i] >= from - 0.5; i--) slanted.add(r * 16384 + i)
+    for (let i = c + 1; i < X.length && X[i] <= to + 0.5; i++) slanted.add(r * 16384 + i)
+  }
+
   const paintFill = fillPainter(ctx, createCanvas, scale)
-  for (const { x, y, w, h, style } of boxes) {
-    if (!style.fill) continue
+  for (const { x, y, w, h, style, lean } of boxes) {
+    if (!style.fill || lean) continue
     if (typeof style.fill !== 'string') { paintFill(style.fill, x, y, w + 1, h + 1); continue }
     ctx.fillStyle = style.fill
     ctx.fillRect(x, y, w + 1, h + 1)
   }
 
-  const covered = new Set() // vertical gridlines hidden behind overflowing text: r * 16384 + column right of the line
+  const covered = new Set(slanted) // vertical gridlines hidden behind overflowing text: r * 16384 + column right of the line
   const texts = boxes.filter(b => b.text && !b.hidden).map(b => {
-    if (b.m) return b
+    if (b.m || b.angled) return b
     const [c, c2] = reach(b)
     for (let i = c; i < c2;) covered.add(b.r * 16384 + ++i)
     return { ...b, c, c2, x: X[c], w: X[c2 + 1] - X[c] }
-  }).map(b => layoutText(measure, b, { X, cols, cellAt, mergeAt, blocked, covered }))
+  }).map(b => b.angled ?? layoutText(measure, b, { X, cols, cellAt, mergeAt, blocked, covered }))
 
   if (showGrid) {
+    const inclined = new Set(leaning.map(b => b.r * 16384 + b.c)) // their fill is drawn over the gridlines
     ctx.fillStyle = '#d4d4d4'
-    const filled = (r, c) => { const m = mergeAt(r, c); return !!cellAt(m?.r ?? r, m?.first ?? m?.c ?? c)?.style.fill }
+    const filled = (r, c) => { const m = mergeAt(r, c), cell = cellAt(m?.r ?? r, m?.first ?? m?.c ?? c); return !!cell?.style.fill && !inclined.has(cell.r * 16384 + cell.c) }
     for (let r = 0; r < rows.length; r++) {
       if (!rows[r]) continue
       for (let c = 0; c < cols.length; c++) {
@@ -163,6 +192,8 @@ export function renderSheet(sheet, createCanvas, scale) {
     }
   }
 
+  // The cells next to a leaning one lie below it, whatever their order.
+  for (const own of [false, true]) for (const box of leaning) if (box.lean.own === own) fillLeaning(ctx, box, paintFill)
   for (const { bar, x, y, w, h } of boxes) if (bar) drawBar(ctx, bar, x, y, w, h)
   for (const { icon, x, y, w, h, style: { font, align } } of boxes) {
     if (!icon) continue
@@ -173,9 +204,10 @@ export function renderSheet(sheet, createCanvas, scale) {
     const { c, r } = s, m = mergeAt(r, c)
     if (!m || (m.r === r && m.c === c)) drawSparkline(ctx, s, X[c], Y[r], X[(m?.c2 ?? c) + 1] - X[c], Y[(m?.r2 ?? r) + 1] - Y[r], scale)
   }
-  for (const t of texts) (t.runs ? drawRich : t.columns ? drawStacked : drawText)(ctx, t)
+  for (const t of texts) (t.angle ? drawAngled : t.runs ? drawRich : t.columns ? drawStacked : drawText)(ctx, t)
   for (const box of boxes) drawDiagonals(ctx, box)
-  drawBorders(ctx, cells, { X, Y, rows, cols, mergeAt })
+  drawBorders(ctx, cells, { X, Y, rows, cols, mergeAt, slanted, leans: new Set(leaning.map(b => b.r * 16384 + b.c)) })
+  for (const box of leaning) drawSlanted(ctx, box)
   for (const button of sheet.filters ?? []) {
     const { r, c } = button, m = mergeAt(r, c), top = Y[m?.r ?? r]
     if (rows[r] && cols[c]) drawButton(ctx, button, X[c], top, sheet.rtl ? Math.min(cols[c], 18) : cols[c], Y[(m?.r2 ?? r) + 1] - top)
@@ -197,6 +229,14 @@ function sideOf(type, { h }, startsRtl) {
     : { left: 'left', center: 'center', centerContinuous: 'center', distributed: 'center', right: 'right' }[h] ?? start
 }
 
+/** Adds empty columns until `need` px are there, up to `limit` px and `end` columns in total. */
+function addColumns({ defaultCol }, cols, X, limit, end, need) {
+  while (defaultCol && X.at(-1) < need && cols.length < end && X.at(-1) + defaultCol <= limit) {
+    cols.push(defaultCol)
+    X.push(X.at(-1) + defaultCol)
+  }
+}
+
 /** Adds empty columns for text that runs past the used range, up to `limit` px in total. */
 function extendColumns(ctx, { cells, merges, rows, defaultCol, rtl }, cols, X, limit) {
   const last = new Map() // row -> its rightmost text cell
@@ -204,14 +244,11 @@ function extendColumns(ctx, { cells, merges, rows, defaultCol, rtl }, cols, X, l
   const end = cols.length + MAX_EXTRA_COLS
   for (const cell of last.values()) {
     const { r, c, across = c, type, text, style: { align } } = cell, side = sideOf(type, align, startsRtl(text))
-    if (type !== 's' || wraps(align) || align.shrink || direction(align) || !rows[r] || !cols[c] || !['general', 'left', 'center', 'centerContinuous', 'right'].includes(align.h) || side === (rtl ? 'left' : 'right')) continue
+    if (type !== 's' || wraps(align) || align.shrink || direction(align) || angleOf(align) || !rows[r] || !cols[c] || !['general', 'left', 'center', 'centerContinuous', 'right'].includes(align.h) || side === (rtl ? 'left' : 'right')) continue
     if (merges.some(m => r >= m.r && r <= m.r2 && m.c2 >= c)) continue
     const over = lineWidth(ctx, cell) + 2 * PAD + align.indent * 9 - (X[across + 1] - X[c])
     const need = X[across + 1] + (side === 'center' ? over / 2 : over)
-    while (defaultCol && X.at(-1) < need && cols.length < end && X.at(-1) + defaultCol <= limit) {
-      cols.push(defaultCol)
-      X.push(X.at(-1) + defaultCol)
-    }
+    addColumns({ defaultCol }, cols, X, limit, end, need)
   }
 }
 
@@ -342,11 +379,33 @@ function drawDiagonals(ctx, { x, y, w, h, style: { border: { up, down } } }) {
   ctx.restore()
 }
 
-function drawBorders(ctx, cells, { X, Y, rows, cols, mergeAt }) {
+/** The leaning borders of a box, and the upper one between them. */
+function drawSlanted(ctx, { x, y, w, h, lean: { left, right, before, after }, style: { border } }) {
+  const heavier = (a, b) => (WEIGHT[a?.style] ?? 0) >= (WEIGHT[b?.style] ?? 0) ? a : b
+  ctx.save()
+  ctx.beginPath()
+  ctx.rect(-1, y, 1e6, h + 1)
+  ctx.clip()
+  const sides = [[heavier(border.left, before?.style.border.right), x, left], [!after && border.right, x + w, right]]
+  for (const [side, from, lean] of sides) {
+    if (!side || !lean) continue
+    const double = side.style === 'double', t = double ? 1 : thickness(side.style), at = from + (t === 2 ? 0 : 0.5), apart = double ? Math.hypot(lean, h) / h : 0
+    ctx.strokeStyle = side.color
+    ctx.lineWidth = t
+    ctx.setLineDash(dashes(side.style) ?? [])
+    ctx.beginPath()
+    for (const d of double ? [-apart, apart] : [0]) { ctx.moveTo(at + d, y + h); ctx.lineTo(at + d + lean, y) }
+    ctx.stroke()
+  }
+  ctx.restore()
+  if (border.top && w + right > left) drawBorders(ctx, [{ r: 0, c: 0, style: { border: { top: border.top } } }], { X: [x + left], Y: [y], rows: [h], cols: [w + right - left], mergeAt: () => null })
+}
+
+function drawBorders(ctx, cells, { X, Y, rows, cols, mergeAt, slanted, leans }) {
   // Neighbours share an edge: the heavier style wins, as in Excel.
   const edges = new Map()
   const add = (vertical, r, c, side) => {
-    if (!side) return
+    if (!side || vertical && slanted?.has(r * 16384 + c)) return
     const key = `${vertical ? 'v' : 'h'}${r},${c}`, old = edges.get(key)
     if (!old || (WEIGHT[side.style] ?? 0) > (WEIGHT[old.style] ?? 0)) edges.set(key, { ...side, vertical, r, c })
   }
@@ -355,7 +414,7 @@ function drawBorders(ctx, cells, { X, Y, rows, cols, mergeAt }) {
     const m = mergeAt(r, c)
     if (!m || c === m.c) add(true, r, c, border.left)
     if (!m || c === m.c2) add(true, r, c + 1, border.right)
-    if (!m || r === m.r) add(false, r, c, border.top)
+    if ((!m || r === m.r) && !leans?.has((m?.r ?? r) * 16384 + (m?.c ?? c))) add(false, r, c, border.top)
     if (!m || r === m.r2) add(false, r + 1, c, border.bottom)
   }
   const sorted = [...edges.values()].sort((a, b) => (WEIGHT[a.style] ?? 0) - (WEIGHT[b.style] ?? 0))

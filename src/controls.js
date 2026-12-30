@@ -145,11 +145,11 @@ function scrollBar(ctx, x, y, w, h, horizontal, at, size = 0) {
 
 const MAX_ROWS = 20000
 const rows = new WeakMap() // canvas: rows of lists drawn on it
-/** One line of a list in a box of the given height. False if there are too many of them. */
+/** One line of a list in a box of the given height. */
 function listText(ctx, text, color, x, y, h, w) {
   const n = (rows.get(ctx.canvas) ?? 0) + 1
   rows.set(ctx.canvas, n)
-  if (n > MAX_ROWS) return false
+  if (n > MAX_ROWS) return
   ctx.font = cssFont(LIST_FONT)
   ctx.textAlign = 'left'
   ctx.fillStyle = color
@@ -235,7 +235,7 @@ const DRAW = {
     for (const [i, item] of s.items.slice(top, top + shown).entries()) {
       const y = edge + 1 + i * ROW, chosen = s.selected ? s.selected.has(top + i + 1) : s.sel === top + i + 1
       if (chosen) rect(ctx, SELECTED, edge, y, w, ROW)
-      if (listText(ctx, item, chosen ? '#ffffff' : '#000000', edge + 3, y, ROW, w) === false) break
+      listText(ctx, item, chosen ? '#ffffff' : '#000000', edge + 3, y, ROW, w)
     }
     ctx.restore()
     scrollBar(ctx, right, edge, bar, h - 2 * edge, false, hidden > 0 ? top / hidden : null, shown / s.items.length)
