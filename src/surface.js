@@ -1,6 +1,7 @@
 import { categoryScale, drawTitle, label, textSize, valueScale, widthOf } from './chart.js'
 import { seriesColor } from './color.js'
 import { readFill, readLine, stroke } from './drawing.js'
+import { fillPath } from './fill.js'
 import { formatValue } from './format.js'
 import { wrap, cssFont } from './text.js'
 import { isOn, kid, kids, number } from './xml.js'
@@ -188,7 +189,7 @@ export function drawSurface(ctx, m, g, area, inner) {
   if (m.plot.fill || m.plot.line) {
     ctx.beginPath()
     ctx.rect(area.l, area.t, area.r - area.l, area.b - area.t)
-    if (m.plot.fill) { ctx.fillStyle = m.plot.fill; ctx.fill() }
+    fillPath(ctx, m.plot.fill, [area.l, area.t, area.r - area.l, area.b - area.t])
     stroke(ctx, m.plot)
   }
   const far = [1 - near[0], 1 - near[1]], path = (...points) => { ctx.beginPath(); for (const p of points) ctx.lineTo(...point(...p)) }

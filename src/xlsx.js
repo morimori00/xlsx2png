@@ -348,9 +348,13 @@ export async function readWorkbook(data) {
 
       const related = await relations(read, target.path), drawing = related.find(r => r.type === 'drawing')?.path, drawingXml = drawing && await read(drawing)
       if (drawingXml) theme.excel2007 = /<AppVersion>12\./.test(await read('docProps/app.xml') ?? '')
-      const shapes = drawingXml ? readDrawing(parseXml(drawingXml), theme) : [], every = allShapes(shapes), charts = [], newer = []
+      const shapes = drawingXml ? readDrawing(parseXml(drawingXml), theme) : [], every = [...allShapes(shapes), ...theme.pictures], charts = [], newer = [], loaded = new Map() // one picture is often used many times
+      const picture = async path => {
+        if (path && !loaded.has(path)) loaded.set(path, await read(path, true).catch(() => warn(`${path} is damaged and was left out`)))
+        return loaded.get(path)
+      }
       if (every.some(s => s.picture || s.chart)) {
-        const targets = await relations(read, drawing), loaded = new Map(), parsed = new Map() // one picture is often used many times
+        const targets = await relations(read, drawing), parsed = new Map()
         const part = async p => {
           if (p && !parsed.has(p)) parsed.set(p, await read(p).then(xml => xml && parseXml(xml)).catch(() => warn(`${p} is damaged and was left out`)))
           return parsed.get(p)
@@ -361,10 +365,8 @@ export async function readWorkbook(data) {
             const near = path ? await relations(read, path) : [], chart = await part(path)
             if (chart) newer.push([s, { chart, style: await part(near.find(r => r.type === 'chartStyle')?.path), colors: await part(near.find(r => r.type === 'chartColorStyle')?.path) }])
           } else if (s.chart && !/\/chart$/.test(s.uri ?? '')) warn('a chart of an unknown kind is not drawn')
-          else if (s.chart) { const root = await part(path); if (root) charts.push([s, root]) }
-          if (!s.picture) continue
-          if (path && !loaded.has(path)) loaded.set(path, await read(path, true).catch(() => warn(`${path} is damaged and was left out`)))
-          s.picture = loaded.get(path)
+          else if (s.chart) { const root = await part(path); if (root) charts.push([s, root, path]) }
+          if (s.picture) s.picture = await picture(path)
         }
       }
 
@@ -387,8 +389,14 @@ export async function readWorkbook(data) {
       const book = await makeBook(target, [...formulaTexts(rules), ...charts.flatMap(([, root]) => uncached(root)), ...newer.flatMap(([, parts]) => chartExFormulas(parts.chart)), ...sparklineTexts(sheet.sparklines)], rules.length > 0 || sheet.sparklines.length > 0, xml => readValues(xml, styles, strings, date1904))
       if (rules.length) applyRules(sheet, rules, book, target.name, warn)
       sheet.sparklines = fillSparklines(sheet.sparklines, book, target.name, warn)
-      for (const [s, root] of charts) s.model = readChart(root, theme, ref => cellsOf(ref, book), warn)
+      for (const [s, root, chart] of charts) {
+        const from = theme.pictures.length
+        s.model = readChart(root, theme, ref => cellsOf(ref, book), warn)
+        const fills = theme.pictures.slice(from), targets = fills.length ? await relations(read, chart) : []
+        for (const f of fills) f.picture = await picture(targets.find(r => r.id === f.picture)?.path)
+      }
       for (const [s, parts] of newer) s.model = readChartEx(parts, theme, ref => cellsOf(ref, book), warn)
+      sheet.pictures = theme.pictures.filter(f => typeof f.picture !== 'string')
       sheet.fonts = new Set([...sheet.cells.map(c => c.style.font.name), ...theme.fonts])
       return sheet
     }

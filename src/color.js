@@ -41,10 +41,13 @@ export function themeColors(themeRoot) {
 const ALIAS = { bg1: 'lt1', tx1: 'dk1', bg2: 'lt2', tx2: 'dk2' }
 const PRESET = { black: '000000', white: 'FFFFFF', red: 'FF0000' }
 
-/** '#rrggbb' or '#rrggbbaa' of the DrawingML colour element inside `node`, or null. */
-export function shapeColor(node, colors) {
-  const c = node?.kids.find(k => k.name.endsWith('Clr')), v = c?.attrs.val
-  let hex = { srgbClr: v, sysClr: c?.attrs.lastClr, prstClr: PRESET[v], schemeClr: colors[THEME_ORDER.indexOf(ALIAS[v] ?? v)] }[c?.name], alpha = ''
+/**
+ * '#rrggbb' or '#rrggbbaa' of the DrawingML colour element inside `node`, or null. Fills of a theme pass `style`, the colour that
+ * phClr stands for.
+ */
+export function shapeColor(node, colors, style) {
+  const c = node?.kids.find(k => k.name.endsWith('Clr')), v = c?.attrs.val, own = v === 'phClr' && style
+  let hex = { srgbClr: v, sysClr: c?.attrs.lastClr, prstClr: PRESET[v], schemeClr: own ? own.slice(1, 7) : colors[THEME_ORDER.indexOf(ALIAS[v] ?? v)] }[c?.name], alpha = own ? own.slice(7) : ''
   if (!/^[\da-f]{6}$/i.test(hex ?? '')) return null
   // Shade and tint mix with black and white in linear light.
   const mix = f => toHex(channels(hex).map(x => {

@@ -1,5 +1,6 @@
 import { drawMarker, label, named, widthOf } from './chart.js'
 import { readFill, readLine, stroke } from './drawing.js'
+import { fillPath } from './fill.js'
 import { lineHeight } from './fonts.js'
 import { formatValue } from './format.js'
 import { flatten } from './levels.js'
@@ -97,7 +98,7 @@ export function drawDataTable(ctx, m, d, top) {
     } else if (d.key) {
       ctx.beginPath()
       ctx.rect(start + 4, middle - 3.5, d.key - 3, 7)
-      if (row.s.fill) { ctx.fillStyle = row.s.fill; ctx.fill() }
+      fillPath(ctx, row.s.fill, [start + 4, middle - 3.5, d.key - 3, 7])
       stroke(ctx, { ...row.s, lineWidth: Math.min(1, row.s.lineWidth) })
     }
     y += row.height

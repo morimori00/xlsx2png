@@ -1,5 +1,6 @@
 import { drawLabels, drawPie, labelOf, labelText, wholeShares } from './chart.js'
 import { readLine, stroke } from './drawing.js'
+import { fillPath } from './fill.js'
 import { kid, kids, number } from './xml.js'
 
 const clamp = (v, low, high) => Math.min(high, Math.max(low, v))
@@ -58,7 +59,7 @@ export function drawOfPie(ctx, m, g, area) {
     const height = v / other * outer2 * 2, style = s.color(i), middle = top + height / 2
     ctx.beginPath()
     ctx.rect(x2, top, outer2, height)
-    if (style.fill) { ctx.fillStyle = style.fill; ctx.fill() }
+    fillPath(ctx, style.fill, [x2, top, outer2, height])
     stroke(ctx, style)
     top += height
     const l = labelOf(rests, i), text = labelText(l, rests, i, v / total, whole[i])
