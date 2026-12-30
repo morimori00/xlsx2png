@@ -77,6 +77,9 @@ function splitSections(code) {
   return out
 }
 
+/** Whether a format code has a section of its own for zeros. */
+export const formatsZero = code => splitSections(code).length > 2
+
 const CONDITION = /\[(<=|>=|<>|<|>|=)\s*(-?[\d.]+)\]/
 const holds = (v, [, op, n]) =>
   ({ '<': v < +n, '>': v > +n, '=': v === +n, '<=': v <= +n, '>=': v >= +n, '<>': v !== +n })[op]
@@ -185,7 +188,7 @@ function formatNumber(v, section, tokens) {
     out[expAt] = tokens[expAt].v[0] + (exponent < 0 ? '-' : tokens[expAt].v[1] === '+' ? '+' : '')
     slots.forEach((i, n) => { out[i] = n ? '' : String(Math.abs(exponent)).padStart(slots.length, '0') })
   }
-  return sign + out.join('')
+  return (/[1-9]/.test(parts.join('')) ? sign : '') + out.join('') // as in Excel, -0.3 is 0 and not -0 without decimals
 }
 
 function fraction(x, [, int, gap = '', num, den]) {

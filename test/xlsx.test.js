@@ -100,7 +100,7 @@ test('shapes: position, theme colours, line style and text', async () => {
   assert.deepEqual([s.shapes.length, s.rows.length, s.cols.length], [2, 4, 6])
   assert.deepEqual([box.kind, box.fill, box.line, box.valign, box.from], ['roundRect', '#4472c4', '#172c51', 'center', { c: 1, dx: 1, r: 1, dy: 1 }])
   assert.deepEqual(box.text[0].runs.map(r => [r.text, r.font.name, r.font.size, r.font.bold, r.font.color]), [['DX', 'Calibri', 11, true, '#ffffff'], ['支援', 'Yu Gothic', 11, true, '#ffffff']])
-  assert.deepEqual([arrow.kind, arrow.fill, arrow.line, arrow.lineWidth, arrow.flipH, arrow.head, arrow.tail], ['line', null, '#ff0000', 2, true, false, true])
+  assert.deepEqual([arrow.kind, arrow.fill, arrow.line, arrow.lineWidth, arrow.flipH, arrow.head, arrow.tail], ['line', null, '#ff0000', 2, true, false, { type: 'triangle', w: 1, len: 1 }])
 })
 
 test('pictures: bytes, crop and size', async () => {

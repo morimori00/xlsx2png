@@ -1,3 +1,4 @@
+import { layerFill } from './cellfill.js'
 import { parseRange } from './formula.js'
 import { isOn, kid, kids, number } from './xml.js'
 
@@ -206,7 +207,7 @@ export function paintPivot({ layers }, rows, left, right, paint) {
       for (let j = c - left; j <= c2 - left; j++) {
         const out = cell(i, j)
         Object.assign(out.font, el.font)
-        out.fill = el.fill ?? out.fill
+        out.fill = layerFill(el.fill, out.fill)
         line(el, i, j, 'top', i === from ? 'top' : 'horizontal')
         line(el, i, j, 'bottom', i === to ? 'bottom' : 'horizontal')
         line(el, i, j, 'left', j === c - left ? 'left' : 'vertical')

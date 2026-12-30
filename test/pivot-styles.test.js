@@ -87,6 +87,11 @@ test('built-in styles, and the formatting of the cell itself wins', async () => 
   for (const none of ['', 'No such style', 'PivotStyleLight29', 'PivotStyleDark0']) assert.ok((await sheet(COMPACT + info(none))).cells.every(c => !c.style.fill), none)
 })
 
+test('a damaged part is left out', async () => {
+  const s = await sheet('><location ref="A1:C7"')
+  assert.deepEqual([s.cells.length, s.cells.every(c => !c.style.fill)], [12, true])
+})
+
 test('bad input neither throws nor runs away', async () => {
   const start = Date.now()
   for (const bad of ['>', `>${info()}`, `><location/>${info()}`, `><location ref="C7:A1"/>${info()}`, `><location ref="A0:ZZZZZ9"/>${info()}`, `><location ref="?" firstDataRow="x"/>${info()}`]) {
