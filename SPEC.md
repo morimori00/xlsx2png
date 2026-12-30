@@ -42,7 +42,7 @@ style = {
   font: { name, size /* pt */, bold, italic, underline, strike, color /* '#rrggbb' */ },
   fill: '#rrggbb' | null,
   border: { left, right, top, bottom, up?, down? },  // each { style, color } | null; style = the OOXML name; up, down: diagonals
-  align: { h, v, wrap, indent, rotation? } // OOXML names; h defaults to 'general', v to 'bottom'; rotation: textRotation, if not 0
+  align: { h, v, wrap, indent, rotation?, shrink? } // OOXML names; h defaults to 'general', v to 'bottom'; rotation: textRotation, if not 0; shrink: true for shrinkToFit where it applies
 }
 ```
 
@@ -78,6 +78,8 @@ including the Japanese ids 27-36 and 50-58. An unsupported code falls back to Ge
 - `general` alignment: numbers right, booleans/errors centre, text left. Vertical top/center/bottom.
 - Unwrapped text overflows into empty neighbours as in Excel and is clipped by non-empty ones; numbers that do
   not fit are rounded (General), squeezed a little (substitute fonts are often wider), then become `###`. Wrapped text breaks on spaces, between CJK characters and on `\n`; auto-height rows grow.
+- `shrink`: a single line too wide for its cell or merge gets a smaller font instead of overflowing or `###`. General numbers are
+  still rounded. Ignored for wrapped or turned text, and for the alignments fill, justify, distributed and centerContinuous.
 - Text turned by 90 degrees (`textRotation` 90, 180) or stacked (255) stays in its cell; its auto-height rows grow. Other angles are drawn level.
 - Merges are drawn as one box, with the border taken from the outer cells.
 - Borders: hair/thin 1px, medium 2px, thick 3px, double, dashed and dotted variants. Diagonal ones cross the whole merge.
