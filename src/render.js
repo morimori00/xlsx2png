@@ -224,7 +224,11 @@ export function renderSheet(sheet, createCanvas, scale) {
     const [x, y] = at(s.from)
     if (s.size) { drawShape(ctx, s, x + s.shift[0], y + s.shift[1], ...s.size); continue }
     const [x2, y2] = at(s.to)
-    if (s.note) { drawNote(ctx, s, x + 0.5, y + 0.5, Math.max(0, x2 - x), Math.max(0, y2 - y), areaOf(s.note), sheet.rtl); continue }
+    if (s.note) {
+      const { r, c } = s.note, m = mergeAt(r, c), tip = [X[sheet.rtl ? m?.c ?? c : (m?.c2 ?? c) + 1] + 0.5, Y[m?.r ?? r] + 0.5]
+      drawNote(ctx, s, x + 0.5, y + 0.5, Math.max(0, x2 - x), Math.max(0, y2 - y), tip)
+      continue
+    }
     drawShape(ctx, s, x, y, Math.max(0, x2 - x), Math.max(0, y2 - y))
   }
   return canvas
