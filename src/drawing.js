@@ -1,4 +1,4 @@
-import { drawEnd, lineStop, readEnd } from './arrowheads.js'
+import { drawEnd, endSize, readEnd } from './arrowheads.js'
 import { drawChart } from './chart.js'
 import { shapeColor, themeColors } from './color.js'
 import { shapeLineHeight } from './fonts.js'
@@ -98,7 +98,7 @@ function readShape(node, theme, groupFill) {
   const blip = kid(node, 'blipFill'), crop = kid(blip, 'srcRect')?.attrs ?? {}
   const body = kid(node, 'txBody'), box = kid(body, 'bodyPr')?.attrs ?? {}, fontRef = kid(style, 'fontRef')
   return {
-    ...common, kind: node.name === 'cxnSp' || /^line$|Connector\d$/.test(kind) ? 'line' : kind,
+    ...common, kind: node.name === 'cxnSp' || /^line$|Connector\d$/.test(kind) ? 'line' : kind, preset: kind,
     adjust: Object.fromEntries(kids(kid(geometry, 'avLst'), 'gd').map(({ attrs }) => [attrs.name, number(/^val (-?\d+)$/.exec(attrs.fmla)?.[1])])),
     picture: kid(blip, 'blip')?.attrs.embed, crop: ['l', 't', 'r', 'b'].map(k => clamp(number(crop[k], 0) / 100000, 0, 1)),
     radius: clamp(number(/^val (\d+)$/.exec(kid(kid(geometry, 'avLst'), 'gd')?.attrs.fmla)?.[1], 16667) / 100000, 0, 0.5),
@@ -233,22 +233,58 @@ export function drawShape(ctx, s, x, y, w, h) {
   ctx.restore()
 }
 
-// ponytail: bent and curved connectors are drawn straight
-function drawConnector(ctx, s, w, h) {
-  const { flipH, flipV, line, lineWidth, head, tail } = s
-  if (!line || !lineWidth) return
-  const a = [flipH ? w : 0, flipV ? h : 0], b = [w - a[0], h - a[1]], length = Math.hypot(w, h)
-  if (!length) return
-  const angle = Math.atan2(b[1] - a[1], b[0] - a[0]), from = lineStop(head, lineWidth), to = length - lineStop(tail, lineWidth)
-  const along = d => [a[0] + Math.cos(angle) * d, a[1] + Math.sin(angle) * d]
-  if (from < to) {
-    ctx.beginPath()
-    ctx.moveTo(...along(from)) // stop inside the arrowhead, so that its tip stays sharp
-    ctx.lineTo(...along(to))
-    stroke(ctx, s)
+/** The points of a line from its head to its tail. Straight but for bent and curved connectors; curves become short pieces. */
+function course({ preset, adjust, flipH, flipV }, w, h) {
+  const points = []
+  const lineTo = (x, y) => {
+    const p = [flipH ? w - x : x, flipV ? h - y : y], last = points.at(-1) ?? [Infinity, 0]
+    if (Math.hypot(p[0] - last[0], p[1] - last[1]) > 0.001) points.push(p) // a piece without a length has no direction for an arrowhead
   }
-  drawEnd(ctx, head, ...a, angle + Math.PI, s)
-  drawEnd(ctx, tail, ...b, angle, s)
+  let from
+  const trace = {
+    moveTo: (...p) => { lineTo(...p); from = p }, lineTo,
+    bezierCurveTo(...n) {
+      const at = (t, i) => (1 - t) ** 3 * from[i] + 3 * (1 - t) ** 2 * t * n[i] + 3 * (1 - t) * t * t * n[i + 2] + t ** 3 * n[i + 4]
+      for (let i = 1; i <= 64; i++) lineTo(at(i / 64, 0), at(i / 64, 1))
+      from = n.slice(4)
+    }
+  }
+  const bent = /^(bent|curved)Connector\d$/.test(preset) && outline(preset, adjust, w, h)
+  if (bent) bent.paths[0].trace(trace)
+  else { lineTo(0, 0); lineTo(w, h) }
+  return points
+}
+
+function drawConnector(ctx, s, w, h) {
+  const { line, lineWidth, head, tail } = s, points = course(s, w, h)
+  if (!line || !lineWidth || points.length < 2) return
+  const apart = ([x, y], [x2, y2]) => Math.hypot(x2 - x, y2 - y)
+  /** An end at the first point of `path`: its angle, where the line stops, and how many points that leaves out. */
+  const finish = (end, path) => {
+    const [tip] = path, { length, stop } = endSize(end, lineWidth), i = path.findIndex(p => apart(tip, p) >= length)
+    let from = path.at(i)
+    if (i > 0) {
+      // As in Excel, it points here from where the path is its length away, also around a corner.
+      const [x, y] = path[i - 1], a = [x - tip[0], y - tip[1]], d = [from[0] - x, from[1] - y]
+      const ad = a[0] * d[0] + a[1] * d[1], dd = d[0] ** 2 + d[1] ** 2, t = (Math.sqrt(Math.max(0, ad ** 2 + dd * (length ** 2 - a[0] ** 2 - a[1] ** 2))) - ad) / dd
+      from = [x + d[0] * t, y + d[1] * t]
+    }
+    const angle = Math.atan2(tip[1] - from[1], tip[0] - from[0]), left = path.findIndex(p => apart(tip, p) > stop)
+    return { tip, angle, stop, start: [tip[0] - Math.cos(angle) * stop, tip[1] - Math.sin(angle) * stop], cut: left < 0 ? path.length : left }
+  }
+  const a = finish(head, points), b = finish(tail, points.toReversed())
+  if (points.slice(1).reduce((sum, p, i) => sum + apart(points[i], p), 0) > a.stop + b.stop) {
+    ctx.save()
+    ctx.beginPath()
+    ctx.moveTo(...a.start) // stop inside the arrowhead, so that its tip stays sharp
+    for (const p of points.slice(a.cut, points.length - b.cut)) ctx.lineTo(...p)
+    ctx.lineTo(...b.start)
+    ctx.lineJoin = 'round'
+    stroke(ctx, s)
+    ctx.restore()
+  }
+  drawEnd(ctx, head, ...a.tip, a.angle, s)
+  drawEnd(ctx, tail, ...b.tip, b.angle, s)
 }
 
 /** Width at a large size, scaled down: at small ones a canvas may round every letter to whole pixels, unlike Excel. */

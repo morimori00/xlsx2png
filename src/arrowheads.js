@@ -18,7 +18,7 @@ function measure({ type = 'triangle', w = 1, len = 1 }, lineWidth) {
   return { type, length, width, stop }
 }
 
-export const lineStop = (end, lineWidth) => end ? measure(end, lineWidth).stop : 0
+export const endSize = (end, lineWidth) => end ? measure(end, lineWidth) : { length: 0, stop: 0 }
 
 /** Draws an end at x, y, where the path arrives in the direction `angle`. */
 export function drawEnd(ctx, end, x, y, angle, { line, lineWidth }) {
