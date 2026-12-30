@@ -5,6 +5,8 @@ import { kid, number } from './xml.js'
 
 const TURN = Math.PI / 10800000 // angles are in 1/60000 of a degree
 const MAX_LAYER = 4e6 // px; a larger outline is drawn smaller and stretched
+const BUDGET = 1e8, OBJECT = 2000 // px for all shadows of a canvas, which get coarser as it runs out, and what drawing an object counts for
+const left = new WeakMap() // canvas: what is left of its budget
 const clamp = (n, limit) => Math.min(limit, Math.max(-limit, n))
 
 // What the preset shadows add to an outer shadow; the others add nothing. The standard skews shdw3 vertically, surely a slip.
@@ -36,10 +38,11 @@ export function readShadows(props, ref, theme) {
   return ['prstShdw', 'outerShdw', 'innerShdw'].flatMap(name => { const node = kid(list, name); return node ? readShadow(node, theme, base) : [] })
 }
 
-/** What casts the shadow: a shape as it is, without its text if it has a fill. An inner shadow looks only at the outline. */
-const caster = (s, inner) => ({
-  ...s, shadows: [], kids: s.kids?.map(k => caster(k, inner)), text: inner || s.fill || s.image ? [] : s.text, ...inner && { fill: s.fill && '#000000', line: s.line && '#000000' }
-})
+/** What casts the shadow: a shape as it is, text included. An inner shadow looks only at the fill, and lies below the line. */
+const caster = (s, inner) => ({ ...s, shadows: [], kids: s.kids?.map(k => caster(k, inner)), ...inner && { text: [], line: null } })
+
+/** How much there is to draw, in objects. */
+const weight = s => (s.kids ?? []).reduce((sum, k) => sum + weight(k), 1 + (s.text ?? []).reduce((sum, { runs }) => sum + runs.reduce((n, r) => n + r.text.length, 0), 0) / 50)
 
 const blank = (ctx, w, h) => new ctx.canvas.constructor(w, h).getContext('2d')
 
@@ -69,12 +72,12 @@ function extent(ctx, paint) {
 }
 
 /** Draws on a canvas of its own, `grow` px larger all round, but no more than can matter within `reach` px around `ctx`: { on, x, y, w, h, k }, or null for nothing. */
-function layer(ctx, grow, reach, detail, paint) {
+function layer(ctx, grow, reach, detail, max, paint) {
   const [l, t, r, b] = extent(ctx, paint), { width, height } = ctx.canvas
   const x = Math.floor(Math.max(l - grow, -reach)), y = Math.floor(Math.max(t - grow, -reach))
   const w = Math.ceil(Math.min(r + grow, width + reach)) - x, h = Math.ceil(Math.min(b + grow, height + reach)) - y
   if (!(w > 0 && h > 0)) return null
-  const k = Math.min(1, Math.sqrt(MAX_LAYER / (w * h)), detail), on = blank(ctx, Math.ceil(w * k), Math.ceil(h * k))
+  const k = Math.min(1, Math.sqrt(max / (w * h)), detail), on = blank(ctx, Math.ceil(w * k), Math.ceil(h * k))
   on.scale(k, k)
   on.translate(-x, -y)
   paint(on)
@@ -97,6 +100,10 @@ export function drawShadows(ctx, s, w, h, inner) {
   for (const shadow of s.shadows ?? []) {
     if (shadow.inner !== inner) continue
     const { color, blur, dist, dir, sx, sy, kx, ky, align, turns } = shadow
+    const budget = (left.get(ctx.canvas) ?? BUDGET) - weight(s) * OBJECT, max = Math.min(MAX_LAYER, budget / 10)
+    if (max < 100) return
+    // As in Excel, a shadow that turns with the shape is flipped with it too.
+    const fx = s.flipH && (inner || turns) ? -1 : 1, fy = s.flipV && (inner || turns) ? -1 : 1
     const { a, b, c, d, e, f } = ctx.getTransform(), scale = Math.hypot(a, b), turn = Math.atan2(b, a), cos = Math.abs(Math.cos(turn)), sin = Math.abs(Math.sin(turn))
     const sigma = blur * scale / 3, shape = { ...caster(s, inner), rotation: 0 }
     const paint = on => {
@@ -111,15 +118,17 @@ export function drawShadows(ctx, s, w, h, inner) {
       on.scale(scale, scale)
       if (!inner && !turns) place(w * cos + h * sin, w * sin + h * cos)
       on.rotate(turn)
-      if (!inner && turns) place(w, h)
+      if (!inner && turns) { on.scale(fx, fy); place(w, h); on.scale(fx, fy) }
       on.translate(-w / 2, -h / 2)
       drawShape(on, shape, 0, 0, w, h)
     }
-    const from = layer(ctx, inner ? 0 : 3 * sigma, 3 * sigma + dist * scale, inner ? 1 : 8 / sigma, paint) // a wide blur needs few pixels
+    const from = layer(ctx, inner ? 0 : 3 * sigma, 3 * sigma + dist * scale, inner ? 1 : 8 / sigma, max, paint) // a wide blur needs few pixels
     if (!from) continue
-    const { on, k } = from, move = inner ? dist * scale * k : 0
-    const out = cast(on, inner ? '#000000' : color, sigma * k, move * Math.cos(dir + turn), move * Math.sin(dir + turn))
-    if (inner) { // the colour where the moved, blurred outline is not, but the shape is
+    // Excel for Mac 16.94 puts an inner shadow on the side of the shape that `dir` points to: what has none moves the other way.
+    const { on, k } = from, move = inner ? -dist * scale * k : 0, mx = move * Math.cos(dir) * fx, my = move * Math.sin(dir) * fy
+    left.set(ctx.canvas, budget - on.canvas.width * on.canvas.height)
+    const out = cast(on, inner ? '#000000' : color, sigma * k, mx * Math.cos(turn) - my * Math.sin(turn), mx * Math.sin(turn) + my * Math.cos(turn))
+    if (inner) { // the colour where the moved, blurred fill is not, but the shape is
       out.globalCompositeOperation = 'source-out'
       out.fillStyle = color
       out.fillRect(0, 0, on.canvas.width, on.canvas.height)

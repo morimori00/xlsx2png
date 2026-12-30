@@ -55,11 +55,38 @@ test('the shadow of a turned shape turns with it, unless rotWithShape is off', (
   check(draw(sp(outer(`${attrs} rotWithShape="0"`), { xfrm })), [[90, 150, NOTHING], [210, 150, SHADOW]])
 })
 
-test('an inner shadow stays in the shape, on the side it comes from', () => {
-  check(draw(sp(inner(`dist="${20 * PX}" dir="0"`))), [[105, 150, SHADOW], [125, 150, FILL], [195, 150, FILL], [95, 150, NOTHING], [205, 150, NOTHING]])
+// This and the flips, the half-transparent fill and the line below: as measured in Excel for Mac 16.94.
+test('an inner shadow stays in the shape, on the side it points to', () => {
+  check(draw(sp(inner(`dist="${20 * PX}" dir="0"`))), [[195, 150, SHADOW], [175, 150, FILL], [105, 150, FILL], [95, 150, NOTHING], [205, 150, NOTHING]])
   const at = draw(sp(inner(`blurRad="${30 * PX}"`), { kind: 'ellipse' }))
   assert.ok(at(102, 150)[2] > 80 && at(150, 150)[2] < 5)
   check(at, [[103, 103, NOTHING]])
+  // It lies below the line, which casts none, and shows through as far as the fill does.
+  const line = '<ln w="190500"><solidFill><srgbClr val="00FF00"/></solidFill></ln>', half = '<solidFill><srgbClr val="FF0000"><alpha val="50000"/></srgbClr></solidFill>'
+  check(draw(sp(inner(`dist="${20 * PX}"`), { fill: RED + line })), [[195, 150, [0, 255, 0, 255]], [185, 150, SHADOW], [175, 150, FILL]])
+  check(draw(sp(inner(`dist="${20 * PX}"`), { fill: '<noFill/>' + line })), [[150, 150, NOTHING], [185, 150, NOTHING]])
+  const through = draw(sp(inner(`dist="${20 * PX}"`), { fill: half })), blue = x => { const [r, , b] = through(x, 150); return b / (r + b) }
+  assert.ok(Math.abs(blue(150) - 0.4) < 0.02 && Math.abs(blue(195) - 2 / 3) < 0.02, `${blue(150)} ${blue(195)}`)
+})
+
+test('a shadow that turns with the shape is flipped with it, another one is not', () => {
+  const attrs = `dist="${20 * PX}" dir="0"`, H = { xfrm: 'flipH="1"' }, V = { xfrm: 'flipV="1"' }, down = `dist="${20 * PX}" dir="5400000"`
+  check(draw(sp(outer(attrs), H)), [[90, 150, SHADOW], [210, 150, NOTHING]])
+  check(draw(sp(outer(`${attrs} rotWithShape="0"`), H)), [[90, 150, NOTHING], [210, 150, SHADOW]])
+  check(draw(sp(outer(down), V)), [[150, 90, SHADOW], [150, 210, NOTHING]])
+  check(draw(sp(inner(attrs), H)), [[105, 150, SHADOW], [195, 150, FILL]])
+  check(draw(sp(inner(down), V)), [[150, 105, SHADOW], [150, 195, FILL]])
+})
+
+test('many large shadows get coarser, so that they end', () => {
+  const xml = sp(`<effectLst><outerShdw blurRad="47625" dist="38100">${BLUE}</outerShdw><innerShdw blurRad="47625" dist="38100">${BLUE}</innerShdw></effectLst>`)
+  const [shape] = readDrawing(parseXml(`<wsDr><twoCellAnchor><from/><to/>${xml}</twoCellAnchor></wsDr>`), readTheme(null)), canvas = createCanvas(1000, 1000)
+  let pixels = 0
+  const counted = canvas.getContext('2d')
+  // The layers are made with the constructor of the canvas.
+  Object.defineProperty(canvas, 'constructor', { value: function (w, h) { pixels += w * h; return createCanvas(w, h) } })
+  for (let i = 0; i < 300; i++) drawShape(counted, shape, 0, 0, 1000, 1000)
+  assert.ok(pixels > 5e7 && pixels < 2e8, `${pixels}`) // 7e8 or more without a limit
 })
 
 test('presets are outer shadows, some of them double', () => {
@@ -90,7 +117,7 @@ test('the theme gives the shadow that effectRef names, in its colour; an own lis
 test('a group casts one shadow, also on its members', () => {
   const group = effects => `<grpSp><grpSpPr><xfrm><off x="0" y="0"/><ext cx="100" cy="100"/><chOff x="0" y="0"/><chExt cx="200" cy="100"/></xfrm>${effects}</grpSpPr>${sp('')}</grpSp>`
   check(draw(group(outer(`dist="${20 * PX}"`))), [[125, 150, FILL], [160, 150, SHADOW], [175, 150, NOTHING]])
-  check(draw(group(inner(`dist="${20 * PX}"`))), [[110, 150, SHADOW], [130, 150, FILL], [160, 150, NOTHING]])
+  check(draw(group(inner(`dist="${20 * PX}"`))), [[140, 150, SHADOW], [120, 150, FILL], [160, 150, NOTHING]])
 })
 
 test('a point far outside the box of its shape has its shadow too', () => {
