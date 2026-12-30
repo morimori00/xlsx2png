@@ -3,11 +3,11 @@ import { applyTint } from './color.js'
 import { applyRules, formulaTexts, readRules } from './conditional.js'
 import { allShapes, readDrawing, readTheme } from './drawing.js'
 import { digitWidth } from './fonts.js'
-import { loadDiagram } from './smartart.js'
 import { builtinStyle, customStyles, paintTable, readTable } from './table.js'
 import { builtinFormats, formatColor, formatValue, general } from './format.js'
 import { CellError, parseRange } from './formula.js'
 import { flag, isOn, kid, kids, number, parseXml } from './xml.js'
+import { loadDiagrams } from './smartart.js'
 
 const MAX_PART = 256 * 1024 * 1024
 
@@ -340,10 +340,9 @@ export async function readWorkbook(data) {
       const related = await relations(read, target.path), drawing = related.find(r => r.type === 'drawing')?.path, drawingXml = drawing && await read(drawing)
       if (drawingXml) theme.excel2007 = /<AppVersion>12\./.test(await read('docProps/app.xml') ?? '')
       const shapes = drawingXml ? readDrawing(parseXml(drawingXml), theme) : [], every = allShapes(shapes), charts = []
-      if (every.some(s => s.picture || s.chart || s.diagram)) {
+      if (every.some(s => s.picture || s.chart)) {
         const targets = await relations(read, drawing), loaded = new Map() // one picture is often used many times
         for (const s of every) {
-          if (s.diagram) await loadDiagram(s, targets, { read, relations, loaded, theme, warn })
           const path = targets.find(r => r.id === (s.picture ?? s.chart))?.path
           if (s.chart && !/\/chart$/.test(s.uri ?? '')) warn('a chart of a newer kind (waterfall, treemap, ...) is not drawn')
           else if (s.chart) { const chartXml = path && await read(path); if (chartXml) charts.push([s, parseXml(chartXml)]) }
@@ -353,6 +352,7 @@ export async function readWorkbook(data) {
         }
       }
 
+      await loadDiagrams(every.filter(s => s.diagram), drawing, { read, relations, theme, warn })
       const tables = (await Promise.all(related.filter(r => r.type === 'table').map(r => read(r.path)))).flatMap(xml => xml ? readTable(parseXml(xml), styles.tableStyle) ?? [] : [])
       const sheet = readSheet(sheetXml, styles, strings, date1904, shapes, tables), rules = readRules(sheet.root, styles.dxfs, styles.color, styles.readDxf)
       delete sheet.root

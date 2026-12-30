@@ -28,16 +28,19 @@ function plainShapes(shape) {
 }
 
 /**
- * Reads the drawing of a SmartArt diagram that Office stores beside its data, into `shape`: members with boxes in px, and the
+ * Reads the drawings of SmartArt diagrams that Office stores beside their data, into `diagrams`: members with boxes in px, and the
  * background. The layout is not calculated, so that a diagram without this drawing is left out.
  */
-export async function loadDiagram(shape, targets, { read, relations, loaded, theme, warn }) {
-  const partOf = id => targets.find(r => r.id === id)?.path, key = `diagram ${shape.diagram}`
-  if (!loaded.has(key)) loaded.set(key, await readParts())
-  Object.assign(shape, loaded.get(key))
+export async function loadDiagrams(diagrams, drawing, { read, relations, theme, warn }) {
+  if (!diagrams.length) return
+  const targets = await relations(read, drawing), partOf = id => targets.find(r => r.id === id)?.path, loaded = new Map(), images = new Map()
+  for (const s of diagrams) {
+    if (!loaded.has(s.diagram)) loaded.set(s.diagram, await readParts(partOf(s.diagram)))
+    Object.assign(s, loaded.get(s.diagram))
+  }
 
-  async function readParts() {
-    const dataPath = partOf(shape.diagram), dataXml = dataPath && await read(dataPath), data = dataXml ? parseXml(dataXml) : null
+  async function readParts(dataPath) {
+    const dataXml = dataPath && await read(dataPath), data = dataXml ? parseXml(dataXml) : null
     const path = partOf(kids(kid(data, 'extLst'), 'ext').map(e => kid(e, 'dataModelExt')?.attrs.relId).find(Boolean)), xml = path && await read(path)
     const tree = xml && kid(parseXml(xml), 'spTree')
     if (!tree) { warn('a SmartArt diagram without a stored drawing is not drawn'); return {} }
@@ -52,8 +55,8 @@ export async function loadDiagram(shape, targets, { read, relations, loaded, the
     for (const s of shapes) {
       if (s.kids) await embed(s.kids, pictures)
       const path = s.picture && pictures.find(r => r.id === s.picture)?.path
-      if (path && !loaded.has(path)) loaded.set(path, await read(path, true))
-      s.picture = loaded.get(path)
+      if (path && !images.has(path)) images.set(path, await read(path, true))
+      s.picture = images.get(path)
     }
   }
 }

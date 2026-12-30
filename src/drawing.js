@@ -2,9 +2,9 @@ import { drawChart } from './chart.js'
 import { shapeColor, themeColors } from './color.js'
 import { shapeLineHeight } from './fonts.js'
 import { outline } from './outline.js'
-import { drawDiagram } from './smartart.js'
 import { cssFont, drawLines, UNITS } from './text.js'
 import { isOn, kid, kids, number } from './xml.js'
+import { drawDiagram } from './smartart.js'
 
 export const emu = (value, fallback = 0) => number(value, fallback) / 9525
 const clamp = (n, low, high) => Math.min(high, Math.max(low, n))
@@ -192,8 +192,8 @@ export function drawShape(ctx, s, x, y, w, h) {
   ctx.translate(-w / 2, -h / 2)
   if (s.kind === 'group') for (const k of s.kids) drawShape(ctx, k, k.box[0] * w, k.box[1] * h, k.box[2] * w, k.box[3] * h)
   else if (s.kind === 'chart') { if (s.model) drawChart(ctx, s.model, w, h) }
-  else if (s.kind === 'diagram') drawDiagram(ctx, s, w, h)
   else if (s.kind === 'line') drawConnector(ctx, s, w, h)
+  else if (s.kind === 'diagram') drawDiagram(ctx, s, w, h)
   else {
     // ponytail: an outline of its own (custGeom, freehand) becomes its bounding box
     const radius = s.kind === 'roundRect' ? Math.min(w, h) * s.radius : 0
