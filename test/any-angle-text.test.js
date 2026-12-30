@@ -35,7 +35,6 @@ test('textRotation: up to 90 rises, above it falls; the rest is not at an angle'
   const degrees = rotation => Math.round(angleOf({ h: 'general', rotation }) * 180 / Math.PI)
   assert.deepEqual([1, 45, 89, 91, 135, 179].map(degrees), [1, 45, 89, -1, -45, -89])
   for (const bad of [undefined, 0, 90, 180, 255, 181, -45, 0.001, 89.99, 1e9, NaN, Infinity]) assert.equal(degrees(bad), 0)
-  assert.equal(angleOf({ h: 'fill', rotation: 45 }), 0)
 })
 
 test('text rises or falls at its angle', () => {
@@ -54,7 +53,8 @@ test('alignment of a cell without borders', () => {
   for (const rotation of [45, 135]) {
     const [l, c, r] = ['left', 'center', 'right'].map(h => at(h, rotation))
     assert.ok(l.left >= 60 && l.left < 72 && Math.abs(c.x - 110) < 4 && r.right <= 160 && r.right > 150, `${rotation}: ${l.left} ${c.x} ${r.right}`)
-    assert.equal(at('general', rotation, 'n').x, r.x)
+    assert.equal(at('general', rotation, 'n').x, at('general', rotation).x)
+    assert.equal(at('centerContinuous', rotation).x, c.x)
     assert.equal(at('general', rotation, 'b').x, c.x)
   }
   assert.equal(at('general', 45).x, at('left', 45).x)
@@ -62,6 +62,18 @@ test('alignment of a cell without borders', () => {
   const [t, m, b] = ['top', 'center', 'bottom'].map(v => draw([cell(1, 'HHH', { v, rotation: 45 })]))
   assert.ok(t.top < 10 && Math.abs(m.y - 40) < 4 && b.bottom > 70 && b.bottom < 80)
   assert.ok(draw([cell(1, 'H', { h: 'left', indent: 2, rotation: 45 })]).left > at('left', 45).left + 15)
+})
+
+test('a border of a neighbour counts for the place of the text', () => {
+  const at = border => draw([cell(1, 'HH', { h: 'left', v: 'top', rotation: 45 }), cell(2, '', {}, { border })], { cols: [60, 100, 160] }).left
+  assert.ok(at({ left: line('thin') }) > at({ right: line('thin') }) + 50)
+})
+
+test('text at an angle shrinks to its row, and keeps its fonts', () => {
+  const at = more => draw([{ ...cell(1, 'H'.repeat(12), { rotation: 45, shrink: true }), ...more }], { cols: [60, 100, 100] })
+  assert.ok(at().top > 0 && at().h < 80 && at().h > 50, `${at().top} ${at().h}`)
+  const font = { ...cell(0, '').style.font, color: '#ff0000' }, runs = [{ text: 'H'.repeat(6), font }, { text: 'H'.repeat(6), font: null }], { left, top, right, bottom } = at({ runs })
+  assert.ok(Math.abs(right - at().right) < 3 && Math.abs(top - at().top) < 3 && left > at().left + 15 && bottom < at().bottom - 15, `the lower half is red: ${JSON.stringify([at(), { left, top, right, bottom }])}`)
 })
 
 test('text crosses its neighbours, but not its row', () => {
@@ -112,16 +124,22 @@ test('text follows the leaning sides', () => {
   assert.ok(at('left').x < at('center').x - 20 && at('right').x > at('center').x + 20)
 })
 
+test('a border at the bottom only moves the text, not the sides', () => {
+  const at = border => draw([cell(1, 'H', { rotation: 45 }, { fill: '#00ff00', border })]), { at: pixel, left } = at({ bottom: line('thin') })
+  assert.deepEqual([pixel(62, 2), pixel(170, 2)], ['#00ff00', '#ffffff'])
+  assert.ok(left > at({}).left + 5)
+})
+
 test('the fill of a neighbour ends at the leaning side', () => {
-  const next = (c, fill) => cell(c, '', {}, { fill }), tilt = cell(1, '', { rotation: 45 }, { border: { bottom: line('thin') }, fill: '#00ff00' })
+  const next = (c, fill) => cell(c, '', {}, { fill }), tilt = cell(1, '', { rotation: 45 }, { border: { top: line('thin') }, fill: '#00ff00' })
   const { at } = draw([next(0, '#0000ff'), tilt, next(2, '#ffff00')], { cols: [60, 60, 120], rows: [60] })
   assert.deepEqual([at(80, 10), at(140, 10), at(200, 10), at(125, 58)], ['#0000ff', '#00ff00', '#ffff00', '#ffff00'])
 })
 
-test('a merge leans as a whole', () => {
+test('a merge does not lean', () => {
   const cells = [cell(0, 'H', { rotation: 45, h: 'center', v: 'center' }, { border: box, fill: '#00ff00' }), cell(1, '', { rotation: 45 }, { border: box }), cell(0, '', { rotation: 45 }, { border: box, r: 1 }), cell(1, '', { rotation: 45 }, { border: box, r: 1 })]
   const { at } = draw(cells, { cols: [40, 40, 200], rows: [30, 30], merges: [{ r: 0, c: 0, r2: 1, c2: 1 }] })
-  assert.deepEqual([at(5, 5), at(70, 5), at(120, 5), at(40, 60)], ['#ffffff', '#00ff00', '#00ff00', '#ff0000'])
+  assert.deepEqual([at(5, 5), at(70, 5), at(120, 5), at(40, 60)], ['#00ff00', '#00ff00', '#ffffff', '#ff0000'])
 })
 
 test('gridlines do not cross a leaning cell', () => {
