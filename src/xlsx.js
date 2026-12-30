@@ -3,6 +3,7 @@ import { readChart, uncached } from './chart.js'
 import { chartExFormulas, readChartEx } from './chartex.js'
 import { applyTint } from './color.js'
 import { applyRules, formulaTexts, readRules } from './conditional.js'
+import { readControls, readState } from './controls.js'
 import { allShapes, readDrawing, readTheme } from './drawing.js'
 import { readFilter } from './filter.js'
 import { digitWidth } from './fonts.js'
@@ -314,6 +315,34 @@ function readValues(xml, { xfs }, strings, date1904) {
   return { map, codes, rows, cols, isHidden: (r, c) => hiddenRows.has(r) || !!hiddenCols[c] }
 }
 
+/** Form controls and embedded objects of a sheet, by shape number. */
+async function loadControls(read, related, sheetXml, theme, warn) {
+  const all = new Map()
+  let states
+  for (const path of new Set(related.filter(r => r.type === 'vmlDrawing').map(r => r.path))) {
+    try {
+      const vml = await read(path)
+      if (!vml || !/ObjectType\s*=\s*["'](?!Note)/.test(vml)) continue // most of these parts have only comments
+      if (!states) {
+        const parts = new Map()
+        for (const r of related) if (r.type === 'ctrlProp') { const xml = await read(r.path); if (xml) parts.set(r.id, readState(parseXml(xml))) }
+        states = new Map()
+        for (const [tag] of sheetXml.matchAll(/<(?:\w+:)?control\s[^<>]*>/g)) {
+          const { shapeId, id } = parseXml(tag.replace(/\/?>$/, '/>')).attrs
+          if (parts.has(id)) states.set(shapeId, parts.get(id))
+        }
+      }
+      // Its text is HTML, where Excel does not close <br>.
+      const root = parseXml(vml.replace(/<br\s*\/?>/gi, '\v').replaceAll('&nbsp;', '\xa0')), targets = await relations(read, path)
+      for (const [id, control] of readControls(root, states, theme)) {
+        if (control.preview) control.preview = targets.find(r => r.id === control.preview)?.path
+        all.set(id, control)
+      }
+    } catch { warn('form controls that cannot be read are not drawn') }
+  }
+  return all
+}
+
 // ---- Workbook ----
 
 export async function readWorkbook(data) {
@@ -349,7 +378,8 @@ export async function readWorkbook(data) {
 
       const related = await relations(read, target.path), drawing = related.find(r => r.type === 'drawing')?.path, drawingXml = drawing && await read(drawing)
       if (drawingXml) theme.excel2007 = /<AppVersion>12\./.test(await read('docProps/app.xml') ?? '')
-      const shapes = drawingXml ? readDrawing(parseXml(drawingXml), theme) : [], every = [...allShapes(shapes), ...theme.pictures], charts = [], newer = [], loaded = new Map() // one picture is often used many times
+      const controls = theme.controls = await loadControls(read, related, sheetXml, theme, warn), drawn = drawingXml ? readDrawing(parseXml(drawingXml), theme) : []
+      const shapes = [...drawn, ...[...controls.values()].filter(s => s.from)], every = [...allShapes(shapes), ...theme.pictures], charts = [], newer = [], loaded = new Map() // one picture is often used many times
       const picture = async path => {
         if (path && !loaded.has(path)) loaded.set(path, await read(path, true).catch(() => warn(`${path} is damaged and was left out`)))
         return loaded.get(path)
@@ -371,6 +401,7 @@ export async function readWorkbook(data) {
         }
       }
 
+      for (const s of every) if (s.preview) s.picture = await picture(s.preview)
       await loadDiagrams(every.filter(s => s.diagram), drawing, { read, relations, theme, warn })
       /** What `use` makes of the parts of a type. They only decorate the sheet, so a damaged one is left out. */
       const decorations = async (type, use) => (await Promise.all(related.filter(r => r.type === type).map(async r => {
@@ -387,7 +418,10 @@ export async function readWorkbook(data) {
       const sheet = readSheet(sheetXml, styles, strings, date1904, shapes, [...tables, ...pivots]), rules = readRules(sheet.root, styles.dxfs, styles.color, styles.readDxf)
       sheet.filters = [sheet.root, ...tableRoots].flatMap(root => readFilter(root, sheet.rows, sheet.cols))
       delete sheet.root
-      const book = await makeBook(target, [...formulaTexts(rules), ...charts.flatMap(([, root]) => uncached(root)), ...newer.flatMap(([, parts]) => chartExFormulas(parts.chart)), ...sparklineTexts(sheet.sparklines)], rules.length > 0 || sheet.sparklines.length > 0, xml => readValues(xml, styles, strings, date1904))
+      // Lists take their items from cells: from the first column of the range, on this sheet if it names none.
+      const lists = every.filter(s => s.range), local = `'${target.name.replaceAll("'", "''")}'!`
+      for (const s of lists) s.range = (s.range.includes('!') ? '' : local) + s.range.replace(/^=|^\[0\]!/g, '').replace(/(\$?[A-Z]{1,3})(\$?\d{1,7}):\$?[A-Z]{1,3}(\$?\d{1,7})$/i, '$1$2:$1$3')
+      const book = await makeBook(target, [...new Set(lists.map(s => s.range)), ...formulaTexts(rules), ...charts.flatMap(([, root]) => uncached(root)), ...newer.flatMap(([, parts]) => chartExFormulas(parts.chart)), ...sparklineTexts(sheet.sparklines)], rules.length > 0 || sheet.sparklines.length > 0, xml => readValues(xml, styles, strings, date1904))
       if (rules.length) applyRules(sheet, rules, book, target.name, warn)
       sheet.sparklines = fillSparklines(sheet.sparklines, book, target.name, warn)
       for (const [s, root, chart] of charts) {
@@ -402,6 +436,16 @@ export async function readWorkbook(data) {
       if (slicers.length) {
         await loadSlicers(slicers, { sheetParts: related, bookParts: rels, read, warn, findTable: tableFinder(xml => readValues(xml, styles, strings, date1904)), styles, date1904, unescape })
         for (const { font } of slicers.flatMap(s => s.model ? [s.model, s.model.style.header, ...s.model.style.buttons] : [])) if (font?.name) theme.fonts.add(font.name)
+      }
+      let room = 1e6 // items in all lists together, against hostile files
+      const listed = new Map() // items by range
+      for (const s of lists) {
+        if (!listed.has(s.range)) {
+          const cells = room > 0 && cellsOf(book.names.get(s.range.split('!').at(-1).toLowerCase()) ?? s.range, book)
+          room -= cells ? cells.values.length : 1
+          listed.set(s.range, cells ? cells.values.map((v, i) => v === null ? '' : typeof v === 'boolean' ? String(v).toUpperCase() : formatValue(v, cells.codes[i], date1904)) : null)
+        }
+        s.items = listed.get(s.range) ?? s.items
       }
       sheet.fonts = new Set([...sheet.cells.map(c => c.style.font.name), ...theme.fonts])
       return sheet

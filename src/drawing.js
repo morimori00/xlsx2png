@@ -1,6 +1,7 @@
 import { drawEnd, endSize, readEnd } from './arrowheads.js'
 import { drawChart } from './chart.js'
 import { shapeColor, themeColors } from './color.js'
+import { drawControl } from './controls.js'
 import { fillShape, readPaint, readStyleFill } from './fill.js'
 import { shapeLineHeight } from './fonts.js'
 import { flatten, readFreeform } from './freeform.js'
@@ -88,10 +89,16 @@ const OBJECTS = ['sp', 'cxnSp', 'pic', 'graphicFrame', 'grpSp']
 const isHidden = node => node.kids.some(k => /^nv/.test(k.name) && isOn(kid(k, 'cNvPr')?.attrs.hidden))
 
 export function readShape(node, theme, groupFill) {
-  if (isHidden(node)) return null
+  // A form control has a hidden shape in the drawing, which gives its place.
+  const id = isHidden(node) && kid(node.kids[0], 'cNvPr')?.attrs.id, control = id && theme.controls?.get(id)
+  if (id !== false && !control) return null
   const props = kid(node, node.name === 'grpSp' ? 'grpSpPr' : 'spPr'), xfrm = kid(props, 'xfrm') ?? kid(node, 'xfrm')
   const shadows = readShadows(props, kid(kid(node, 'style'), 'effectRef'), theme)
   const common = { shadows, flipH: isOn(xfrm?.attrs.flipH), flipV: isOn(xfrm?.attrs.flipV), rotation: number(xfrm?.attrs.rot, 0) / 60000, xfrm }
+  if (control) {
+    theme.controls.delete(id)
+    return { ...common, ...control }
+  }
   if (node.name === 'graphicFrame') {
     const data = kid(kid(node, 'graphic'), 'graphicData'), chart = kid(data, 'chart'), diagram = kid(data, 'relIds'), slicer = kid(data, 'slicer')
     if (diagram) return { ...common, kind: 'diagram', diagram: diagram.attrs.dm }
@@ -210,6 +217,7 @@ export function drawShape(ctx, s, x, y, w, h, group) {
   }
   else if (s.kind === 'chart') { if (s.model) (s.model.draw ?? drawChart)(ctx, s.model, w, h) }
   else if (s.kind === 'slicer') { if (s.model) drawSlicer(ctx, s.model, w, h) }
+  else if (s.kind === 'control') drawControl(ctx, s, w, h)
   else if (s.kind === 'line') drawConnector(ctx, s, w, h)
   else if (s.kind === 'diagram') drawDiagram(ctx, s, w, h)
   else {
