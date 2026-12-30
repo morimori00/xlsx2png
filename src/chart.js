@@ -2,6 +2,7 @@ import { seriesColor } from './color.js'
 import { baseFont, drawTextBox, emu, layoutText, readFill, readFont, readLine, readText, stroke } from './drawing.js'
 import { lineHeight } from './fonts.js'
 import { formatValue, general } from './format.js'
+import { drawOfPie, readOfPie } from './of-pie.js'
 import { cssFont, wrap } from './text.js'
 import { isOn, kid, kids, number } from './xml.js'
 
@@ -115,7 +116,7 @@ export function readChart(root, theme, lookup, warn) {
     if (!/Chart$/.test(node.name)) continue
     const type = node.name.replace('3D', '')
     if (!TYPES.includes(type)) { warn(`chart type not supported: ${node.name}`); continue }
-    if (type !== node.name || type === 'ofPieChart') warn(`${node.name} is drawn as a flat ${type === 'ofPieChart' ? 'pie' : type.replace('Chart', '')} chart`)
+    if (type !== node.name) warn(`${node.name} is drawn as a flat ${type.replace('Chart', '')} chart`)
     const pie = /pie|doughnut/i.test(type), series = kids(node, 'ser'), vary = on(node, 'varyColors', theme) && (pie || series.length === 1), labels = readLabels(kid(node, 'dLbls'), theme, font, null)
     const style = val(node, 'scatterStyle') ?? val(node, 'radarStyle')
     const context = { type, theme, font, lookup, labels, date1904, vary: vary && !['lineChart', 'scatterChart', 'radarChart'].includes(type), style, markers: type === 'lineChart' ? isOn(val(node, 'marker', '0')) : type === 'scatterChart' ? style !== 'line' && style !== 'smooth' : style === 'marker' }
@@ -123,6 +124,7 @@ export function readChart(root, theme, lookup, warn) {
     groups.push({
       type, series: series.map(s => readSeries(s, context)).sort((a, b) => a.order - b.order), horizontal: val(node, 'barDir') === 'bar', grouping: val(node, 'grouping', 'standard'), filled: style === 'filled',
       gap: num(node, 'gapWidth', 150) / 100, overlap: num(node, 'overlap', 0) / 100, start: num(node, 'firstSliceAng', 0), hole: type === 'doughnutChart' ? num(node, 'holeSize', 50) / 100 : 0, bubble: num(node, 'bubbleScale', 100) / 100,
+      of: type === 'ofPieChart' && readOfPie(node, theme),
       axes: kids(node, 'axId').map(a => a.attrs.val), high: high && readLine(kid(kid(high, 'spPr'), 'ln'), theme, '#000000', 1),
       bars: bars && ['upBars', 'downBars'].map((n, i) => { const p = kid(kid(bars, n), 'spPr'); return { fill: readFill(p, theme, i ? '#404040' : '#ffffff'), ...readLine(kid(p, 'ln'), theme, '#000000', 1) } })
     })
@@ -306,7 +308,7 @@ export function drawChart(ctx, m, w, h) {
   const round = m.groups.filter(g => /pie|doughnut/i.test(g.type)), radar = m.groups.filter(g => g.type === 'radarChart'), flat = m.groups.filter(g => !round.includes(g) && !radar.includes(g))
   const fixed = m.layout && m.layout.w > 0 && m.layout.h > 0 && { l: m.layout.x * w, t: m.layout.y * h, r: (m.layout.x + m.layout.w) * w, b: (m.layout.y + m.layout.h) * h }
   if (flat.length) drawPlot(ctx, m, flat, fixed || area, !!fixed && m.layout.inner)
-  for (const g of round) drawPie(ctx, m, g, fixed || area)
+  for (const g of round) (g.of ? drawOfPie : drawPie)(ctx, m, g, fixed || area)
   if (radar.length) drawRadar(ctx, m, radar, fixed || area)
   ctx.restore()
 }
@@ -666,7 +668,7 @@ function drawPie(ctx, m, g, area) {
   const cx = (area.l + area.r) / 2, cy = (area.t + area.b) / 2, series = g.series.filter(s => s.values.some(v => v > 0)), rings = g.hole ? series : series.slice(0, 1)
   const outside = rings.some(s => s.values.some((_, i) => { const l = labelOf(s, i); return labelText(l, s, i, 0) && (l.position === 'outEnd') }))
   const most = Math.max(0, ...rings.flatMap(s => [s.explosion, ...[...s.points.values()].map(p => p.explosion ?? 0)])) / 100
-  const radius = Math.max(1, (Math.min(area.r - area.l, area.b - area.t) / 2 - (outside ? 24 : 2)) / (1 + most)), labels = []
+  const radius = g.radius ?? Math.max(1, (Math.min(area.r - area.l, area.b - area.t) / 2 - (outside ? 24 : 2)) / (1 + most)), labels = g.labels ?? []
   rings.forEach((s, k) => {
     const sum = s.values.reduce((a, v) => a + Math.max(0, v ?? 0), 0), thick = radius * (1 - g.hole) / rings.length, inner = g.hole ? radius * g.hole + k * thick : 0, outer = g.hole ? inner + thick : radius
     let angle = (g.start - 90) * Math.PI / 180
@@ -680,14 +682,14 @@ function drawPie(ctx, m, g, area) {
       if (style.fill) { ctx.fillStyle = style.fill; ctx.fill() }
       stroke(ctx, style)
       angle += turn
-      const l = labelOf(s, i), text = labelText(l, s, i, v / sum)
+      const l = labelOf(s, i), text = labelText(l, s, i, v / (g.total ?? sum))
       if (!text) return
       const widest = Math.max(...text.split('\n').map(t => widthOf(ctx, l.font, t))), fits = turn * outer * 0.65 > widest
       const beyond = !g.hole && (l.position === 'outEnd' || ((l.position ?? 'bestFit') === 'bestFit' && !fits)), at = g.hole ? (inner + outer) / 2 : beyond ? outer + 12 : l.position === 'inEnd' ? outer * 0.8 : outer * 0.6
       labels.push([l, text, x + Math.cos(middle) * at, y + Math.sin(middle) * at, beyond && Math.abs(Math.cos(middle)) > 0.3 ? Math.cos(middle) > 0 ? 'left' : 'right' : 'center'])
     })
   })
-  drawLabels(ctx, m, labels)
+  if (!g.labels) drawLabels(ctx, m, labels)
 }
 
 function drawRadar(ctx, m, groups, area) {
@@ -714,3 +716,5 @@ function drawRadar(ctx, m, groups, area) {
   }
   drawLabels(ctx, m, labels)
 }
+
+export { drawLabels, drawPie, labelOf, labelText } // for of-pie.js
