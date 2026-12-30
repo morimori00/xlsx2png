@@ -69,7 +69,7 @@ All 60 built-in table styles and custom ones, with header and total rows, banded
 
 ### Shapes, groups and pictures
 
-Rectangles, rounded rectangles, ellipses, lines, arrows and text boxes with their fills, outlines and dashes; groups, also nested, turned, flipped and scaled; PNG, JPEG and GIF pictures. Text in shapes breaks into lines where Excel breaks it, Japanese punctuation rules included. [shapes.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/shapes.xlsx)
+Rectangles, rounded rectangles, ellipses, triangles, diamonds, block arrows, chevrons, common flowchart symbols, rectangular callouts, lines, arrows and text boxes with their fills, outlines and dashes; groups, also nested, turned, flipped and scaled; PNG, JPEG and GIF pictures. Text in shapes breaks into lines where Excel breaks it, Japanese punctuation rules included. [shapes.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/shapes.xlsx)
 
 ![Shapes, grouped shapes and pictures](https://raw.githubusercontent.com/morimori00/xlsx2png/main/docs/samples/shapes.png)
 

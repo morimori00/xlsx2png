@@ -1,6 +1,7 @@
 import { drawChart } from './chart.js'
 import { shapeColor, themeColors } from './color.js'
 import { shapeLineHeight } from './fonts.js'
+import { outline } from './outline.js'
 import { cssFont, drawLines, UNITS } from './text.js'
 import { isOn, kid, kids, number } from './xml.js'
 
@@ -75,6 +76,7 @@ export function readText(body, theme, base, align = 'left') {
 }
 
 const unwrap = node => node.kids.flatMap(k => k.name === 'AlternateContent' ? kid(k, 'Choice')?.kids ?? [] : [k])
+const SAME = { flowChartConnector: 'ellipse', flowChartAlternateProcess: 'roundRect' }
 const OBJECTS = ['sp', 'cxnSp', 'pic', 'graphicFrame', 'grpSp']
 const isHidden = node => node.kids.some(k => /^nv/.test(k.name) && isOn(kid(k, 'cNvPr')?.attrs.hidden))
 
@@ -96,7 +98,8 @@ function readShape(node, theme, groupFill) {
   const blip = kid(node, 'blipFill'), crop = kid(blip, 'srcRect')?.attrs ?? {}
   const body = kid(node, 'txBody'), box = kid(body, 'bodyPr')?.attrs ?? {}, fontRef = kid(style, 'fontRef')
   return {
-    ...common, kind: node.name === 'cxnSp' || /^line$|Connector/.test(kind) ? 'line' : kind,
+    ...common, kind: node.name === 'cxnSp' || /^line$|Connector\d$/.test(kind) ? 'line' : SAME[kind] ?? kind,
+    adjust: Object.fromEntries(kids(kid(geometry, 'avLst'), 'gd').map(({ attrs }) => [attrs.name, number(/^val (-?\d+)$/.exec(attrs.fmla)?.[1])])),
     picture: kid(blip, 'blip')?.attrs.embed, crop: ['l', 't', 'r', 'b'].map(k => clamp(number(crop[k], 0) / 100000, 0, 1)),
     radius: clamp(number(/^val (\d+)$/.exec(kid(kid(geometry, 'avLst'), 'gd')?.attrs.fmla)?.[1], 16667) / 100000, 0, 0.5),
     fill: readFill(props, theme, styled('fillRef'), groupFill), ...readLine(ln, theme, styled('lnRef'), theme.lines[number(kid(style, 'lnRef')?.attrs.idx, 0) - 1]),
@@ -187,11 +190,14 @@ export function drawShape(ctx, s, x, y, w, h) {
   else if (s.kind === 'chart') { if (s.model) drawChart(ctx, s.model, w, h) }
   else if (s.kind === 'line') drawConnector(ctx, s, w, h)
   else {
-    // ponytail: rectangles, rounded rectangles and ellipses; any other outline becomes its bounding box
-    const radius = s.kind === 'roundRect' ? Math.min(w, h) * s.radius : 0
+    // ponytail: rectangles, rounded rectangles, ellipses and what outline() knows; any other outline becomes its bounding box
+    const radius = s.kind === 'roundRect' ? Math.min(w, h) * s.radius : 0, [corners, textBox] = outline(s, w, h) ?? []
     ctx.beginPath()
     if (s.kind === 'ellipse') ctx.ellipse(w / 2, h / 2, w / 2, h / 2, 0, 0, 2 * Math.PI)
-    else ctx.roundRect(0, 0, w, h, radius)
+    else if (corners) {
+      for (const [x, y] of corners) ctx.lineTo(x * w, y * h)
+      ctx.closePath()
+    } else ctx.roundRect(0, 0, w, h, radius)
     if (s.fill) { ctx.fillStyle = s.fill; ctx.fill() }
     if (s.image) {
       const [l, t, r, b] = s.crop, { width, height } = s.image
@@ -203,7 +209,10 @@ export function drawShape(ctx, s, x, y, w, h) {
       ctx.restore()
     }
     stroke(ctx, s)
-    if (s.text.length) drawTextBox(ctx, s, w, h, s.kind === 'ellipse' ? [w * 0.1464, h * 0.1464] : [radius * 0.2929, radius * 0.2929])
+    if (s.text.length && textBox) {
+      ctx.translate(textBox[0] * w, textBox[1] * h)
+      drawTextBox(ctx, s, (textBox[2] - textBox[0]) * w, (textBox[3] - textBox[1]) * h)
+    } else if (s.text.length) drawTextBox(ctx, s, w, h, s.kind === 'ellipse' ? [w * 0.1464, h * 0.1464] : [radius * 0.2929, radius * 0.2929])
   }
   ctx.restore()
 }
