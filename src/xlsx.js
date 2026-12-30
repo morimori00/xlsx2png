@@ -1,5 +1,6 @@
 import { readCellFill } from './cellfill.js'
 import { readChart, uncached } from './chart.js'
+import { chartExFormulas, readChartEx } from './chartex.js'
 import { applyTint } from './color.js'
 import { applyRules, formulaTexts, readRules } from './conditional.js'
 import { allShapes, readDrawing, readTheme } from './drawing.js'
@@ -347,15 +348,22 @@ export async function readWorkbook(data) {
 
       const related = await relations(read, target.path), drawing = related.find(r => r.type === 'drawing')?.path, drawingXml = drawing && await read(drawing)
       if (drawingXml) theme.excel2007 = /<AppVersion>12\./.test(await read('docProps/app.xml') ?? '')
-      const shapes = drawingXml ? readDrawing(parseXml(drawingXml), theme) : [], every = allShapes(shapes), charts = []
+      const shapes = drawingXml ? readDrawing(parseXml(drawingXml), theme) : [], every = allShapes(shapes), charts = [], newer = []
       if (every.some(s => s.picture || s.chart)) {
-        const targets = await relations(read, drawing), loaded = new Map() // one picture is often used many times
+        const targets = await relations(read, drawing), loaded = new Map(), parsed = new Map() // one picture is often used many times
+        const part = async p => {
+          if (p && !parsed.has(p)) parsed.set(p, await read(p).then(xml => xml && parseXml(xml)).catch(() => warn(`${p} is damaged and was left out`)))
+          return parsed.get(p)
+        }
         for (const s of every) {
           const path = targets.find(r => r.id === (s.picture ?? s.chart))?.path
-          if (s.chart && !/\/chart$/.test(s.uri ?? '')) warn('a chart of a newer kind (waterfall, treemap, ...) is not drawn')
-          else if (s.chart) { const chartXml = path && await read(path); if (chartXml) charts.push([s, parseXml(chartXml)]) }
+          if (s.chart && /\/chartex$/.test(s.uri ?? '')) {
+            const near = path ? await relations(read, path) : [], chart = await part(path)
+            if (chart) newer.push([s, { chart, style: await part(near.find(r => r.type === 'chartStyle')?.path), colors: await part(near.find(r => r.type === 'chartColorStyle')?.path) }])
+          } else if (s.chart && !/\/chart$/.test(s.uri ?? '')) warn('a chart of an unknown kind is not drawn')
+          else if (s.chart) { const root = await part(path); if (root) charts.push([s, root]) }
           if (!s.picture) continue
-          if (path && !loaded.has(path)) loaded.set(path, await read(path, true))
+          if (path && !loaded.has(path)) loaded.set(path, await read(path, true).catch(() => warn(`${path} is damaged and was left out`)))
           s.picture = loaded.get(path)
         }
       }
@@ -376,10 +384,11 @@ export async function readWorkbook(data) {
       const sheet = readSheet(sheetXml, styles, strings, date1904, shapes, [...tables, ...pivots]), rules = readRules(sheet.root, styles.dxfs, styles.color, styles.readDxf)
       sheet.filters = [sheet.root, ...tableRoots].flatMap(root => readFilter(root, sheet.rows, sheet.cols))
       delete sheet.root
-      const book = await makeBook(target, [...formulaTexts(rules), ...charts.flatMap(([, root]) => uncached(root)), ...sparklineTexts(sheet.sparklines)], rules.length > 0 || sheet.sparklines.length > 0, xml => readValues(xml, styles, strings, date1904))
+      const book = await makeBook(target, [...formulaTexts(rules), ...charts.flatMap(([, root]) => uncached(root)), ...newer.flatMap(([, parts]) => chartExFormulas(parts.chart)), ...sparklineTexts(sheet.sparklines)], rules.length > 0 || sheet.sparklines.length > 0, xml => readValues(xml, styles, strings, date1904))
       if (rules.length) applyRules(sheet, rules, book, target.name, warn)
       sheet.sparklines = fillSparklines(sheet.sparklines, book, target.name, warn)
       for (const [s, root] of charts) s.model = readChart(root, theme, ref => cellsOf(ref, book), warn)
+      for (const [s, parts] of newer) s.model = readChartEx(parts, theme, ref => cellsOf(ref, book), warn)
       sheet.fonts = new Set([...sheet.cells.map(c => c.style.font.name), ...theme.fonts])
       return sheet
     }

@@ -166,7 +166,7 @@ export function readChart(root, theme, lookup, warn) {
 
 // ---- Drawing ----
 
-export { categoryScale, drawMarker, drawTitle, label, named, textSize, valueScale, widthOf } // for surface.js and chart-table.js
+export { categoryScale, drawMarker, drawTitle, label, named, textSize, valueScale, widthOf } // for surface.js, chart-table.js and chartex.js
 
 const named = (font, text) => ({ ...font, name: /[^\0-\u024f]/.test(text) ? font.ea : font.latin })
 const widthOf = (ctx, font, text) => { ctx.font = cssFont(named(font, text)); return ctx.measureText(text).width }

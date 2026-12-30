@@ -68,6 +68,6 @@ export function shapeColor(node, colors) {
 
 /** Colour of a chart series, point or band without one of its own: the six accents, in rounds from dark to light when there are six or more. */
 export function seriesColor(i, colors, count) {
-  const change = (Math.floor(i / 6) + 1) / (Math.floor(Math.max(count, i + 1) / 6) + 2) * 1.4 - 0.7, mix = Math.abs(change) < 1e-9 ? [] : [{ name: change < 0 ? 'shade' : 'tint', attrs: { val: (1 - Math.abs(change)) * 100000 } }]
+  const change = (Math.floor(i / 6) + 1) / (Math.floor(Math.max(count, i - i % 6 + 1) / 6) + 2) * 1.4 - 0.7, mix = Math.abs(change) < 1e-9 ? [] : [{ name: change < 0 ? 'shade' : 'tint', attrs: { val: (1 - Math.abs(change)) * 100000 } }]
   return shapeColor({ kids: [{ name: 'schemeClr', attrs: { val: `accent${i % 6 + 1}` }, kids: mix }] }, colors) ?? '#808080'
 }
