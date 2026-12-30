@@ -1,7 +1,8 @@
 import { drawChart } from './chart.js'
 import { shapeColor, themeColors } from './color.js'
 import { shapeLineHeight } from './fonts.js'
-import { outline } from './outline.js'
+import { cutEnds, readFreeform } from './freeform.js'
+import { calculate, outline } from './outline.js'
 import { cssFont, drawLines, UNITS } from './text.js'
 import { isOn, kid, kids, number } from './xml.js'
 
@@ -91,13 +92,13 @@ function readShape(node, theme, groupFill) {
     const fill = readFill(props, theme, null, groupFill)
     return { ...common, kind: 'group', kids: placeKids(unwrap(node).filter(k => OBJECTS.includes(k.name)).flatMap(k => readShape(k, theme, fill) ?? []), common) }
   }
-  const style = kid(node, 'style'), geometry = kid(props, 'prstGeom'), kind = geometry?.attrs.prst ?? 'rect'
+  const style = kid(node, 'style'), geometry = kid(props, 'prstGeom'), freeform = readFreeform(kid(props, 'custGeom')), kind = geometry?.attrs.prst ?? 'rect'
   const styled = name => { const ref = kid(style, name); return number(ref?.attrs.idx, 0) > 0 ? shapeColor(ref, theme.colors) : null }
   const ln = kid(props, 'ln'), end = name => (kid(ln, name)?.attrs.type ?? 'none') !== 'none'
   const blip = kid(node, 'blipFill'), crop = kid(blip, 'srcRect')?.attrs ?? {}
   const body = kid(node, 'txBody'), box = kid(body, 'bodyPr')?.attrs ?? {}, fontRef = kid(style, 'fontRef')
   return {
-    ...common, kind: node.name === 'cxnSp' || /^line$|Connector\d$/.test(kind) ? 'line' : kind,
+    ...common, freeform, kind: freeform ? 'freeform' : node.name === 'cxnSp' || /^line$|Connector\d$/.test(kind) ? 'line' : kind,
     adjust: Object.fromEntries(kids(kid(geometry, 'avLst'), 'gd').map(({ attrs }) => [attrs.name, number(/^val (-?\d+)$/.exec(attrs.fmla)?.[1])])),
     picture: kid(blip, 'blip')?.attrs.embed, crop: ['l', 't', 'r', 'b'].map(k => clamp(number(crop[k], 0) / 100000, 0, 1)),
     radius: clamp(number(/^val (\d+)$/.exec(kid(kid(geometry, 'avLst'), 'gd')?.attrs.fmla)?.[1], 16667) / 100000, 0, 0.5),
@@ -192,11 +193,11 @@ export function drawShape(ctx, s, x, y, w, h) {
   else if (s.kind === 'chart') { if (s.model) drawChart(ctx, s.model, w, h) }
   else if (s.kind === 'line') drawConnector(ctx, s, w, h)
   else {
-    // ponytail: an outline of its own (custGeom, freehand) becomes its bounding box
     const radius = s.kind === 'roundRect' ? Math.min(w, h) * s.radius : 0
-    const { box, paths } = outline(s.kind, s.adjust, w, h) ?? {
+    const { box, paths } = (s.freeform ? calculate(s.freeform, w, h, 9525) : outline(s.kind, s.adjust, w, h)) ?? {
       paths: [{ stroke: true, trace: () => s.kind === 'ellipse' ? ctx.ellipse(w / 2, h / 2, w / 2, h / 2, 0, 0, 2 * Math.PI) : ctx.roundRect(0, 0, w, h, radius) }]
     }
+    const rule = s.freeform ? 'evenodd' : 'nonzero' // parts of a freeform path that overlap are holes, whichever way they turn
     const flip = () => { ctx.translate(s.flipH ? w : 0, s.flipV ? h : 0); ctx.scale(s.flipH ? -1 : 1, s.flipV ? -1 : 1) }
     const trace = paths => {
       if (box) { ctx.save(); flip() }
@@ -208,19 +209,32 @@ export function drawShape(ctx, s, x, y, w, h) {
     for (const p of s.fill ? filled : []) {
       trace([p])
       ctx.fillStyle = s.fill
-      ctx.fill()
-      if (SHADE[p.fill]) { ctx.fillStyle = SHADE[p.fill]; ctx.fill() }
+      ctx.fill(rule)
+      if (SHADE[p.fill]) { ctx.fillStyle = SHADE[p.fill]; ctx.fill(rule) }
     }
     if (s.image) {
       const [l, t, r, b] = s.crop, { width, height } = s.image
       ctx.save()
       trace(filled)
-      ctx.clip()
+      ctx.clip(rule)
       flip()
       if (l + r < 1 && t + b < 1) ctx.drawImage(s.image, l * width, t * height, (1 - l - r) * width, (1 - t - b) * height, 0, 0, w, h)
       ctx.restore()
     }
-    for (const p of paths) if (p.stroke) { trace([p]); stroke(ctx, s) }
+    for (const p of paths) {
+      if (!p.stroke || !s.line) continue
+      const cut = s.freeform && (s.head || s.tail) ? cutEnds(p.trace, s.head, s.tail, 3 * Math.max(s.lineWidth, 8 / 3)) : null
+      trace([cut ?? p])
+      stroke(ctx, s)
+      for (const { head, tip, base } of cut?.ends ?? []) {
+        // A short straight line with an arrowhead at the tip
+        ctx.save()
+        flip()
+        ctx.translate(Math.min(tip[0], base[0]), Math.min(tip[1], base[1]))
+        drawConnector(ctx, { ...s, flipH: tip[0] > base[0], flipV: tip[1] > base[1], dash: undefined, head, tail: false }, Math.abs(tip[0] - base[0]), Math.abs(tip[1] - base[1]))
+        ctx.restore()
+      }
+    }
     if (s.text.length && box) {
       const [l, t, r, b] = box
       ctx.translate(s.flipH ? w - r : l, s.flipV ? h - b : t)
