@@ -59,7 +59,7 @@ await writeFile('out.png', await sheetToPng(await readFile('book.xlsx'), { sheet
 
 ### セル
 
-数値と日付の表示形式、フォント、塗りつぶし、テーマ色、罫線（斜め線を含む）、配置、縦向きの文字（90°の回転、縦書き）、結合、折り返し、列幅と行の高さ、非表示の行と列、目盛線。[cells.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/cells.xlsx)
+数値と日付の表示形式、フォント、塗りつぶし、テーマ色、罫線（斜め線を含む）、配置、縦向きの文字（90°の回転、縦書き）、結合、折り返し、縮小して全体を表示、列幅と行の高さ、非表示の行と列、目盛線。[cells.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/cells.xlsx)
 
 ![セルの書式](https://raw.githubusercontent.com/morimori00/xlsx2png/main/docs/samples/cells.png)
 

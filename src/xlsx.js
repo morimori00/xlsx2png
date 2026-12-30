@@ -137,6 +137,8 @@ function readStyles(root, theme) {
   const codes = { ...builtinFormats }
   for (const { attrs } of kids(kid(root, 'numFmts'), 'numFmt')) codes[attrs.numFmtId] = attrs.formatCode
 
+  /** Shrink to fit is for a single line that starts in its own cell. */
+  const shrinks = a => isOn(a.shrinkToFit) && !isOn(a.wrapText) && /^(general|left|center|right)$/.test(a.horizontal ?? 'general')
   const xfs = kids(kid(root, 'cellXfs'), 'xf').map(xf => {
     const { fontId, fillId, borderId, numFmtId } = xf.attrs, a = kid(xf, 'alignment')?.attrs ?? {}
     return {
@@ -144,7 +146,7 @@ function readStyles(root, theme) {
       style: {
         font: fonts[fontId] ?? fonts[0], fill: fills[fillId] ?? null,
         border: borders[borderId] ?? { left: null, right: null, top: null, bottom: null },
-        align: { h: a.horizontal ?? 'general', v: a.vertical ?? 'bottom', wrap: isOn(a.wrapText), indent: number(a.indent, 0), ...(number(a.textRotation, 0) && { rotation: +a.textRotation }) }
+        align: { h: a.horizontal ?? 'general', v: a.vertical ?? 'bottom', wrap: isOn(a.wrapText), indent: number(a.indent, 0), ...(number(a.textRotation, 0) && { rotation: +a.textRotation }), ...(shrinks(a) && { shrink: true }) }
       }
     }
   })
