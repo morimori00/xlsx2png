@@ -140,6 +140,7 @@ export function readChart(root, theme, lookup, warn) {
     title = { layout: null, overlay: false, rotation: null, ...title, text: [{ align: 'center', runs: [{ text: all.length === 1 && all[0].name || 'グラフ タイトル', font: { ...base, name: base.ea } }] }] }
   }
   return {
+    japanese: /^ja/i.test(val(root, 'lang')),
     date1904, font, title, groups, axes: new Map(plot.kids.filter(k => /Ax$/.test(k.name)).map(k => readAxis(k, theme, font, lookup)).map(a => [a.id, a])),
     layout: readLayout(plot), plot: { fill: readFill(kid(plot, 'spPr'), theme), ...readLine(kid(kid(plot, 'spPr'), 'ln'), theme) }, blanks: val(chart, 'dispBlanksAs', theme.excel2007 ? 'gap' : 'zero'),
     fill: readFill(props, theme, '#ffffff'), ...readLine(kid(props, 'ln'), theme, '#868686', 1), rounded: on(root, 'roundedCorners', theme),
@@ -318,7 +319,7 @@ function drawLegend(ctx, m, area, w, h) {
   let entries = m.groups.flatMap(g => g.series.map((s, i) => ({ g, s, text: s.name ?? `系列${i + 1}`, paint: s })))
   if (first.series[0]?.vary) entries = first.series[0].values.map((_, i) => ({ g: first, s: first.series[0], text: first.series[0].cats?.text[i] ?? String(i + 1), paint: first.series[0].color(i) }))
   else if (first.type === 'barChart' && (side === 'r' || side === 'l') && first.series.length === m.groups.flatMap(g => g.series).length && (first.horizontal !== /stacked/i.test(first.grouping))) entries.reverse()
-  entries.push(...m.groups.flatMap(g => g.series.flatMap((s, i) => s.trends.map(t => ({ g, trend: true, text: trendName(t, s.name ?? `系列${i + 1}`), paint: t })))))
+  entries.push(...m.groups.flatMap(g => g.series.flatMap((s, i) => s.trends.map(t => ({ g, trend: true, text: trendName(t, s.name ?? `系列${i + 1}`, m.japanese), paint: t })))))
   entries = entries.map((e, i) => ({ ...e, i })).filter(e => !hidden.has(e.i))
   if (!entries.length) return
   const key = entries.some(e => e.trend || ['lineChart', 'scatterChart', 'radarChart', 'stockChart'].includes(e.g.type)) ? 28 : 9, vertical = side === 'r' || side === 'l' || side === 'tr'

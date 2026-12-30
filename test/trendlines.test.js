@@ -91,8 +91,9 @@ test('an endless forecast is drawn in reasonable time', () => {
   assert.ok(performance.now() - start < 5000)
 })
 test('names and legend', () => {
-  assert.equal(trendName(read('movingAvg', '<period val="7"/>'), 'S'), '7 区間移動平均 (S)')
-  assert.equal(trendName(read('poly'), 'S'), '多項式 (S)')
+  const average = read('movingAvg', '<period val="7"/>')
+  assert.deepEqual([trendName(average, 'S'), trendName(read('poly'), 'S')], ['7 per. Mov. Avg. (S)', 'Poly. (S)'])
+  assert.deepEqual([trendName(average, 'S', true), trendName(read('poly'), 'S', true)], ['7 区間移動平均 (S)', '多項式 (S)'])
   assert.equal(trendName(read('poly', '<name>Mine</name>'), 'S'), 'Mine')
   const key = '<legend><legendPos val="r"/>', hidden = '<trendlineType val="movingAvg"/><period val="9"/>'
   assert.ok(chart('barChart', hidden, { legend: key + '</legend>' }).box[0] < 200, 'the legend shows a line')

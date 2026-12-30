@@ -3,7 +3,8 @@ import { readFill, readLine } from './drawing.js'
 import { formatValue } from './format.js'
 import { isOn, kid, kids } from './xml.js'
 
-const NAMES = { linear: '線形', exp: '指数', log: '対数', poly: '多項式', power: '累乗' }
+// Excel does not store these names: English ones, and Japanese ones for a chart in that language.
+const NAMES = { linear: ['Linear', '線形'], exp: ['Expon.', '指数'], log: ['Log.', '対数'], poly: ['Poly.', '多項式'], power: ['Power', '累乗'] }
 const STEPS = 100
 
 /** Model of a <c:trendline>, or null for an unknown type. */
@@ -25,7 +26,7 @@ export function readTrend(node, theme, font) {
   }
 }
 
-export const trendName = (t, series) => t.name || `${t.type === 'movingAvg' ? `${t.period} 区間移動平均` : NAMES[t.type]} (${series})`
+export const trendName = (t, series, japanese) => t.name || `${t.type === 'movingAvg' ? t.period + (japanese ? ' 区間移動平均' : ' per. Mov. Avg.') : NAMES[t.type][japanese ? 1 : 0]} (${series})`
 
 const most = a => a.reduce((x, y) => Math.max(x, y), -Infinity), least = a => a.reduce((x, y) => Math.min(x, y), Infinity)
 const dot = (a, b) => a.reduce((sum, v, i) => sum + v * b[i], 0), mean = a => a.reduce((x, y) => x + y, 0) / a.length
