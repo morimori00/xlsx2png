@@ -4,7 +4,7 @@ import { drawShape } from './drawing.js'
 import { drawButton } from './filter.js'
 import { lineHeight, SCRIPTS } from './fonts.js'
 import { drawSparkline } from './sparkline.js'
-import { cssFont, drawLines, px, wrap } from './text.js'
+import { cssFont, drawLines, isAccounting, px, underlineRoom, wrap } from './text.js'
 
 const MAX_SIDE = 16384, MAX_AREA = 268435456
 // ponytail: text running past the last column gets at most this many extra columns; raise it if long titles are cut
@@ -84,7 +84,7 @@ export function renderSheet(sheet, createCanvas, scale) {
       measure.font = cssFont(font)
       lines = wrap(measure, text, cols[c] - 2 * PAD - align.indent * 9).length
     }
-    rows[r] = Math.min(546, Math.max(rows[r], lines * lineHeight(font)))
+    rows[r] = Math.min(546, Math.max(rows[r], lines * (lineHeight(font) + underlineRoom(font))))
   }
   const [width, height] = checkSize()
   const Y = [0]
@@ -201,6 +201,9 @@ function layoutText(ctx, box, { X, cols, cellAt, mergeAt, blocked, covered }) {
     : { center: 'center', centerContinuous: 'center', distributed: 'center', right: 'right' }[align.h] ?? 'left'
   const indent = align.indent * 9 * (h === 'center' ? 0 : 1)
   const inner = Math.max(1, box.w - 2 * PAD - indent)
+  // An accounting underline is as wide as the cell, whatever the indent and the length of the text, but under a number only as wide
+  // as that, unless its format fills the cell.
+  if (isAccounting(font) && (type !== 'n' || box.filled)) box = { ...box, span: [box.x + PAD, Math.max(1, box.w - 2 * PAD)] }
   let lines, left = box.x, right = box.x + box.w
   // General numbers are rounded to the column instead, as without shrinking.
   if (align.shrink && box.value === undefined) {
@@ -222,8 +225,8 @@ function layoutText(ctx, box, { X, cols, cellAt, mergeAt, blocked, covered }) {
   return { ...box, lines, h, boxH: box.h, indent, inner, left, right }
 }
 
-function drawText(ctx, { x, y, w, boxH, h, lines, indent, inner, left, right, type, turn, style: { font, align } }) {
-  const line = lineHeight(font), total = lines.length * line
+function drawText(ctx, { x, y, w, boxH, h, lines, indent, inner, left, right, type, turn, span, style: { font, align } }) {
+  const room = underlineRoom(font), line = lineHeight(font) + room, total = lines.length * line
   ctx.save()
   if (turn) { ctx.translate(turn[0], turn[1]); ctx.rotate(turn[2]) }
   ctx.beginPath()
@@ -235,18 +238,20 @@ function drawText(ctx, { x, y, w, boxH, h, lines, indent, inner, left, right, ty
   ctx.textAlign = h
   const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } = ctx.measureText('0')
   // Superscript and subscript leave the baseline of the full size; the extra room for superscript is above it.
-  const shift = font.script ? (font.script === 'superscript' ? line - height : 0) - SCRIPTS[font.script].rise * px(plain) : 0
+  const shift = font.script ? (font.script === 'superscript' ? line - room - height : 0) - SCRIPTS[font.script].rise * px(plain) : 0
   ctx.font = cssFont(font)
   const tx = h === 'left' ? x + PAD + indent : h === 'right' ? x + w - PAD - indent : x + w / 2 + 0.5
   let ty = align.v === 'top' ? y + 1 : align.v === 'bottom' ? y + boxH - total : y + (boxH - total) / 2
   if (total > boxH && lines.length > 1) ty = y + 1 // keep the first line readable when the row is too low
-  for (const text of lines) {
+  for (const [i, text] of lines.entries()) {
     const base = ty + (height - ascent - descent) / 2 + ascent + shift
     if (type === 'n') ctx.fillText(text, tx, base, inner)
     else ctx.fillText(text, tx, base)
     const full = ctx.measureText(text).width, tw = type === 'n' ? Math.min(inner, full) : full
-    drawLines(ctx, font, h === 'left' ? tx : h === 'right' ? tx - tw : tx - tw / 2, base, tw)
     ty += line
+    // Only the last line has an accounting underline, and a number that does not fit has none.
+    const bare = isAccounting(font) && (i < lines.length - 1 || type === 'n' && /^#+$/.test(text))
+    drawLines(ctx, bare ? { ...font, underline: false } : font, h === 'left' ? tx : h === 'right' ? tx - tw : tx - tw / 2, base, tw, span)
   }
   ctx.restore()
 }

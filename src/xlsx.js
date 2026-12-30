@@ -11,7 +11,7 @@ import { builtinPivotStyle, paintPivot, readPivot } from './pivot.js'
 import { loadSlicers } from './slicer.js'
 import { builtinStyle, customStyles, paintTable, readTable } from './table.js'
 import { fillSparklines, readSparklines, sparklineTexts } from './sparkline.js'
-import { builtinFormats, formatColor, formatsZero, formatValue, general } from './format.js'
+import { builtinFormats, fillsCell, formatColor, formatsZero, formatValue, general } from './format.js'
 import { CellError, parseRange } from './formula.js'
 import { flag, isOn, kid, kids, number, parseXml } from './xml.js'
 import { loadDiagrams } from './smartart.js'
@@ -107,6 +107,9 @@ const PALETTE = `${BASIC} ${BASIC} 800000 008000 000080 808000 800080 008080 C0C
  0066CC CCCCFF 000080 FF00FF FFFF00 00FFFF 800080 800000 008080 0000FF 00CCFF CCFFFF CCFFCC FFFF99 99CCFF FF99CC CC99FF FFCC99
  3366FF 33CCCC 99CC00 FFCC00 FF9900 FF6600 666699 969696 003366 339966 003300 333300 993300 993366 333399 333333 000000 FFFFFF`.split(/\s+/)
 
+/** true for a single line, the name of the other kinds, false for none. */
+const readUnderline = u => !!u && (/^(double|singleAccounting|doubleAccounting)$/.exec(u.attrs.val)?.[0] ?? u.attrs.val !== 'none')
+
 function readStyles(root, theme) {
   const custom = kids(kid(kid(root, 'colors'), 'indexedColors'), 'rgbColor').map(c => c.attrs.rgb?.slice(-6))
   const color = node => {
@@ -120,7 +123,7 @@ function readStyles(root, theme) {
   const fonts = kids(kid(root, 'fonts'), 'font').map(f => ({
     name: kid(f, 'name')?.attrs.val ?? 'Calibri', size: Math.min(409, number(kid(f, 'sz')?.attrs.val, 11)) || 11,
     bold: flag(f, 'b'), italic: flag(f, 'i'), strike: flag(f, 'strike'),
-    underline: !!kid(f, 'u') && kid(f, 'u').attrs.val !== 'none', color: color(kid(f, 'color')) ?? '#000000',
+    underline: readUnderline(kid(f, 'u')), color: color(kid(f, 'color')) ?? '#000000',
     ...(/^(super|sub)script$/.test(kid(f, 'vertAlign')?.attrs.val) && { script: kid(f, 'vertAlign').attrs.val })
   }))
   if (!fonts.length) fonts.push({ name: 'Calibri', size: 11, bold: false, italic: false, strike: false, underline: false, color: '#000000' })
@@ -159,7 +162,7 @@ function readStyles(root, theme) {
   const readDxf = node => {
     const f = kid(node, 'font'), font = {}, border = {}
     for (const [key, tag] of [['bold', 'b'], ['italic', 'i'], ['strike', 'strike']]) if (kid(f, tag)) font[key] = flag(f, tag)
-    if (kid(f, 'u')) font.underline = kid(f, 'u').attrs.val !== 'none'
+    if (kid(f, 'u')) font.underline = readUnderline(kid(f, 'u'))
     if (color(kid(f, 'color'))) font.color = color(kid(f, 'color'))
     for (const [side, line] of Object.entries(readBorder(kid(node, 'border')))) if (line) border[side] = line
     const inner = { vertical: readSide(kid(node, 'border'), 'vertical'), horizontal: readSide(kid(node, 'border'), 'horizontal') }
@@ -289,7 +292,7 @@ function readValue(c, code, strings, date1904) {
   if (v instanceof CellError) return { type: 'e', text: v.code }
   if (typeof v === 'string') return { type: 's', text: formatValue(v, code) }
   // `value` lets the renderer round General numbers to the column width, as Excel does.
-  return /^general$/i.test(code) ? { type: 'n', text: general(v), value: v } : { type: 'n', text: formatValue(v, code, date1904) }
+  return /^general$/i.test(code) ? { type: 'n', text: general(v), value: v } : { type: 'n', text: formatValue(v, code, date1904), ...(fillsCell(v, code) && { filled: true }) }
 }
 
 /** The stored values and number formats of a sheet, for conditional formats and charts. */

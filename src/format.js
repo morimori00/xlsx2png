@@ -68,9 +68,10 @@ function tokenize(section) {
   return out
 }
 
+/** Excel allows 255 characters; the time for a much longer code would grow with its square. */
 function splitSections(code) {
   const out = ['']
-  for (const [t] of code.matchAll(/"[^"]*"?|\\[\s\S]|_[\s\S]|\*[\s\S]|\[[^\]]*\]|[\s\S]/gu)) {
+  for (const [t] of code.slice(0, 1000).matchAll(/"[^"]*"?|\\[\s\S]|_[\s\S]|\*[\s\S]|\[[^\]]*\]|[\s\S]/gu)) {
     if (t === ';') out.push('')
     else out[out.length - 1] += t
   }
@@ -102,11 +103,14 @@ export function formatColor(value, code) {
   return name ? COLORS.indexOf(name.toLowerCase()) + 1 : n <= 56 ? +n : 0
 }
 
+/** Whether the format code of a number repeats a character to fill the cell, as "$* 0" does. */
+export const fillsCell = (value, code) => /\*[\s\S]/.test(pick(value, splitSections(code))[0].replace(/"[^"]*"?|[\\_][\s\S]|\[[^\]]*\]/g, ''))
+
 /** Formats a cell value with an Excel number format code. Never throws; unsupported codes fall back to General. */
 export function formatValue(value, code, date1904 = false) {
   const sections = splitSections(code || 'General')
   if (typeof value === 'string') {
-    const literal = sections.length === 1 && tokenize(code).every(t => t.k === 'lit') ? code : undefined
+    const literal = sections.length === 1 && tokenize(sections[0]).every(t => t.k === 'lit') ? sections[0] : undefined
     const text = sections[3] ?? sections.find(s => tokenize(s).some(t => t.v === '@' && t.k === 'chr')) ?? literal
     return text === undefined ? value : tokenize(text).map(t => t.k === 'chr' && t.v === '@' ? value : t.v ?? '').join('')
   }
