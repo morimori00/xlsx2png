@@ -3,6 +3,7 @@ import { applyTint } from './color.js'
 import { applyRules, formulaTexts, readRules } from './conditional.js'
 import { allShapes, readDrawing, readTheme } from './drawing.js'
 import { digitWidth } from './fonts.js'
+import { loadSlicers } from './slicer.js'
 import { builtinStyle, customStyles, paintTable, readTable } from './table.js'
 import { builtinFormats, formatColor, formatValue, general } from './format.js'
 import { CellError, parseRange } from './formula.js'
@@ -166,7 +167,7 @@ function readStyles(root, theme) {
     return { font, border, inner, fill: fill ?? undefined, code: kid(node, 'numFmt')?.attrs.formatCode }
   }
   const dxfs = kids(kid(root, 'dxfs'), 'dxf').map(readDxf), named = customStyles(root, dxfs)
-  return { xfs, digitWidth: digitWidth(fonts[0]), color, readDxf, dxfs, tableStyle: name => named.get(name) ?? builtinStyle(name, color) }
+  return { xfs, root, codes, font: fonts[0], digitWidth: digitWidth(fonts[0]), color, readDxf, dxfs, tableStyle: name => named.get(name) ?? builtinStyle(name, color) }
 }
 
 // ---- Sheet ----
@@ -357,8 +358,32 @@ export async function readWorkbook(data) {
       const book = await makeBook(target, [...formulaTexts(rules), ...charts.flatMap(([, root]) => uncached(root))], rules.length > 0, xml => readValues(xml, styles, strings, date1904))
       if (rules.length) applyRules(sheet, rules, book, target.name, warn)
       for (const [s, root] of charts) s.model = readChart(root, theme, ref => cellsOf(ref, book), warn)
+      const slicers = every.filter(s => s.kind === 'slicer')
+      if (slicers.length) {
+        await loadSlicers(slicers, { sheetParts: related, bookParts: rels, read, findTable: tableFinder(xml => readValues(xml, styles, strings, date1904)), styles, date1904, unescape })
+        for (const { font } of slicers.flatMap(s => s.model ? [s.model, s.model.style.header, ...s.model.style.buttons] : [])) if (font?.name) theme.fonts.add(font.name)
+      }
       sheet.fonts = new Set([...sheet.cells.map(c => c.style.font.name), ...theme.fonts])
       return sheet
+    }
+  }
+
+  /** Gives a function that finds a table by id, on any sheet: { root, map, codes }, or null. */
+  function tableFinder(readValues) {
+    let tables
+    const values = new Map()
+    return async id => {
+      if (!tables) {
+        tables = new Map()
+        for (const s of sheets) for (const { type, path } of await relations(read, s.path)) {
+          const xml = type === 'table' && await read(path), root = xml && parseXml(xml)
+          if (root) tables.set(root.attrs.id, { root, sheet: s.path })
+        }
+      }
+      const table = tables.get(id)
+      if (!table) return null
+      if (!values.has(table.sheet)) values.set(table.sheet, readValues(await read(table.sheet) ?? '<worksheet/>'))
+      return { root: table.root, ...values.get(table.sheet) }
     }
   }
 
