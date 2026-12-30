@@ -123,10 +123,15 @@ test('the categories of a forecast are outside of the groups of a multi-level ax
   near(at.South, 350, 1) // over one, although it is the last group
 })
 test('very many trendlines through very many points are not all drawn', () => {
-  const start = performance.now(), values = Array.from({ length: 5e4 }, (_, i) => i % 7), trend = '<trendline><trendlineType val="poly"/><order val="6"/></trendline>'
-  const ser = `<ser>${trend.repeat(50)}<val><f>A</f></val></ser>`
-  const model = readChart(parseXml(`<chartSpace><chart><plotArea><scatterChart>${ser.repeat(5)}<axId val="1"/><axId val="2"/></scatterChart><valAx><axId val="1"/><axPos val="b"/></valAx><valAx><axId val="2"/></valAx></plotArea></chart></chartSpace>`), theme, () => ({ values, codes: [] }), () => {})
-  assert.equal(model.groups[0].series[4].trends.length, 50)
-  drawChart(createCanvas(200, 100).getContext('2d'), model, 200, 100)
-  assert.ok(performance.now() - start < 5000)
+  const values = Array.from({ length: 1e4 }, (_, i) => i % 7), trend = '<trendline><spPr><ln><solidFill><srgbClr val="FF0000"/></solidFill></ln></spPr><trendlineType val="poly"/><order val="6"/></trendline>'
+  const drawn = count => {
+    const model = readChart(parseXml(`<chartSpace><chart><plotArea><scatterChart><ser>${trend.repeat(count)}<val><f>A</f></val></ser><axId val="1"/><axId val="2"/></scatterChart><valAx><axId val="1"/><axPos val="b"/></valAx><valAx><axId val="2"/></valAx></plotArea></chart></chartSpace>`), theme, () => ({ values, codes: [] }), () => {})
+    const ctx = createCanvas(200, 100).getContext('2d'), { stroke } = ctx
+    let n = 0
+    ctx.stroke = () => { if (ctx.strokeStyle === '#ff0000') n++; stroke.call(ctx) }
+    drawChart(ctx, model, 200, 100)
+    return n
+  }
+  assert.equal(drawn(5), 5)
+  assert.equal(drawn(50), 20)
 })
