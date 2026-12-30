@@ -1,17 +1,18 @@
 import { drawShape, stroke } from './drawing.js'
 import { shapeLineHeight } from './fonts.js'
 import { px } from './text.js'
-import { flag, kid, kids, number, parseXml } from './xml.js'
+import { flag, isOn, kid, kids, number, parseXml } from './xml.js'
 
-const NOTE = '#ff0000', THREAD = '#bd67c9'
+// As measured in Excel for Mac 16.94.
+const NOTE = '#ff0000', THREAD = '#6b67da', RESOLVED = '#797472'
 
 // ---- Reading ----
 
 const UNITS = { pt: 96 / 72, px: 1, in: 96, cm: 96 / 2.54, mm: 96 / 25.4 }
 /** Px of a VML length such as "0.75pt". */
 const length = (text, fallback) => {
-  const [, n, unit] = /^\s*(\d*\.?\d+)(pt|px|in|cm|mm)\s*$/.exec(text ?? '') ?? []
-  return unit ? Math.min(1000, n * UNITS[unit]) : fallback
+  const [, n, unit] = /^\s*([\d.]{1,20})(pt|px|in|cm|mm)\s*$/.exec(text ?? '') ?? []
+  return unit && n >= 0 ? Math.min(1000, n * UNITS[unit]) : fallback
 }
 const isOff = value => /^\s*(f|false|0)\s*$/i.test(value ?? '')
 
@@ -76,60 +77,65 @@ function readBox(shape, notes, tools) {
 
 /**
  * Notes and threaded comments of a sheet, from the XML of those parts and of the legacy drawings:
- * { marks: [{ r, c, thread }], boxes: shapes }. `tools`: { color, unescape, parseRef, plain (font), warn }
+ * { marks: [{ r, c, thread, done }], boxes: shapes }. `tools`: { color, unescape, parseRef, plain (font), warn }
  */
 export function readNotes({ comments, threads, drawings }, tools) {
   const notes = new Map(), marks = new Map(), boxes = [], refs = new Map() // refs: id of a thread -> its cell
   const parse = (xml, use) => { try { use(parseXml(xml)) } catch { tools.warn('a part with comments cannot be read') } }
-  const mark = (ref, thread) => {
+  const mark = (ref, thread, done = false) => {
     const cell = tools.parseRef(ref)
-    if (cell) marks.set(cell.r * 16384 + cell.c, { ...cell, thread })
+    if (cell) marks.set(cell.r * 16384 + cell.c, { ...cell, thread, done })
     return cell
   }
   for (const xml of threads) {
-    parse(xml, root => { for (const { attrs } of kids(root, 'threadedComment')) if (!attrs.parentId) refs.set(attrs.id?.toLowerCase(), attrs.ref) })
+    parse(xml, root => { for (const { attrs } of kids(root, 'threadedComment')) if (!attrs.parentId) refs.set(attrs.id?.toLowerCase(), [attrs.ref, isOn(attrs.done)]) })
   }
   for (const xml of comments) {
     parse(xml, root => {
       const authors = kids(kid(root, 'authors'), 'author').map(a => /^\s*tc=(\S+)/i.exec(a.text)?.[1].toLowerCase())
       for (const node of kids(kid(root, 'commentList'), 'comment')) {
         // A thread also has a note with a hint for older versions of Excel. Its text is not shown, but its cell counts.
-        const id = authors[node.attrs.authorId], thread = refs.has(id), cell = mark(node.attrs.ref, thread)
+        const id = authors[node.attrs.authorId], thread = refs.has(id), cell = mark(node.attrs.ref, thread, refs.get(id)?.[1])
         if (thread) refs.delete(id)
         else if (cell) notes.set(cell.r * 16384 + cell.c, kid(node, 'text'))
       }
     })
   }
-  for (const ref of refs.values()) mark(ref, true)
+  for (const [ref, done] of refs.values()) mark(ref, true, done)
   for (const xml of notes.size ? drawings : []) {
     // <br> is often not closed in these parts.
-    parse(xml.replace(/<br\s*>/gi, '<br/>'), root => { for (const shape of root.kids) { const box = readBox(shape, notes, tools); if (box) boxes.push(box) } })
+    parse(xml.replace(/<br\s*>/gi, '<br/>'), root => { for (const shape of root.kids) { const box = readBox(shape, notes, tools); if (box) { boxes.push(box); notes.delete(box.note.r * 16384 + box.note.c) } } })
   }
   return { marks: [...marks.values()], boxes }
 }
 
 // ---- Drawing ----
 
-/** The mark in the upper right corner of a cell: a red triangle for a note, a purple flag for a thread. */
-export function drawMark(ctx, { thread }, [x, y, w, h]) {
-  const right = x + w, top = y + 1
+/** The mark in the upper right corner of a cell: a red triangle for a note, a flag for a thread, which is grey when it is resolved. */
+export function drawMark(ctx, { thread, done }, [x, y, w, h], rtl) {
+  const side = rtl ? x + 1 : x + w, inward = rtl ? 1 : -1, top = y + 1
   ctx.save()
   ctx.beginPath()
   ctx.rect(x + 1, top, w - 1, h - 1)
   ctx.clip()
   ctx.beginPath()
-  for (const [dx, dy] of thread ? [[8, 0], [0, 0], [0, 8], [4, 4], [8, 4]] : [[6, 0], [0, 0], [0, 6]]) ctx.lineTo(right - dx, top + dy)
-  ctx.fillStyle = thread ? THREAD : NOTE
+  for (const [dx, dy] of thread ? [[8, 0], [0, 0], [0, 8], [4, 4], [8, 4]] : [[6, 0], [0, 0], [0, 6]]) ctx.lineTo(side + inward * dx, top + dy)
+  ctx.fillStyle = done ? RESOLVED : thread ? THREAD : NOTE
   ctx.fill()
   ctx.restore()
 }
 
-/** The box of a note, and the arrow from its nearest corner to the cell. */
-export function drawNote(ctx, s, x, y, w, h, [cellX, cellY, cellW]) {
+/** The box of a note, and the arrow from its nearest corner to `cell`; none if that is hidden. */
+export function drawNote(ctx, s, x, y, w, h, cell, rtl) {
   if (!w || !h) return
-  const tip = [cellX + cellW + 0.5, cellY + 1.5], end = [tip[0] < x + w / 2 ? x : x + w, tip[1] < y + h / 2 ? y : y + h]
-  const size = Math.hypot(end[0] - tip[0], end[1] - tip[1]), inside = tip[0] > x && tip[0] < x + w && tip[1] > y && tip[1] < y + h
   if (s.shadow) drawShape(ctx, { ...s, fill: s.shadow, line: null, text: [] }, x + s.shift[0], y + s.shift[1], w, h)
+  if (cell) drawArrow(ctx, s, x, y, w, h, cell, rtl)
+  drawShape(ctx, s, x, y, w, h)
+}
+
+function drawArrow(ctx, s, x, y, w, h, [cellX, cellY, cellW], rtl) {
+  const tip = [cellX + (rtl ? 0 : cellW) + 0.5, cellY + 1.5], end = [tip[0] < x + w / 2 ? x : x + w, tip[1] < y + h / 2 ? y : y + h]
+  const size = Math.hypot(end[0] - tip[0], end[1] - tip[1]), inside = tip[0] > x && tip[0] < x + w && tip[1] > y && tip[1] < y + h
   if (s.line && size && !inside) {
     const ux = (end[0] - tip[0]) / size, uy = (end[1] - tip[1]) / size, d = Math.min(5, size), base = [tip[0] + ux * d, tip[1] + uy * d]
     ctx.beginPath()
@@ -143,5 +149,4 @@ export function drawNote(ctx, s, x, y, w, h, [cellX, cellY, cellW]) {
     ctx.fillStyle = s.line
     ctx.fill()
   }
-  drawShape(ctx, s, x, y, w, h)
 }

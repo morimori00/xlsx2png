@@ -7,7 +7,7 @@ import { readWorkbook } from '../src/xlsx.js'
 import { zip } from './zip.js'
 
 const sample = await readFile(new URL('samples/comment-marks.xlsx', import.meta.url))
-const RED = [255, 0, 0], PURPLE = [189, 103, 201], WHITE = [255, 255, 255], YELLOW = [255, 255, 225], BLACK = [0, 0, 0]
+const RED = [255, 0, 0], PURPLE = [107, 103, 218], GREY = [121, 116, 114], WHITE = [255, 255, 255], YELLOW = [255, 255, 225], BLACK = [0, 0, 0]
 const NOTE = '<x:Row>1</x:Row><x:Column>0</x:Column>', BOX = '<x:Anchor>1, 15, 0, 10, 3, 15, 4, 9</x:Anchor>'
 
 const comment = (ref, text = '<t>Note</t>', author = 0) => `<comment ref="${ref}" authorId="${author}"><text>${text}</text></comment>`
@@ -46,18 +46,25 @@ test('a thread has a purple flag instead, 8 px wide and high', async () => {
   assert.deepEqual([at(119, 22), at(120, 26), at(127, 29)], [WHITE, WHITE, WHITE])
 })
 
-test('the note that stands for a thread decides about its cell', async () => {
-  const threads = '<threadedComment ref="A1" id="{ab-1}"/><threadedComment ref="C3" id="{AB-9}"/>'
-  assert.deepEqual((await read(book({ comments: comment('B2', undefined, 1), threads }))).marks, [{ r: 1, c: 1, thread: true }, { r: 2, c: 2, thread: true }])
-  // Without its thread, Excel shows it as a note.
-  assert.deepEqual((await read(book({ comments: comment('B2', undefined, 1) }))).marks, [{ r: 1, c: 1, thread: false }])
+test('a resolved thread is grey; in a right-to-left sheet the mark is at the left', async () => {
+  const data = more => book({ comments: comment('B2', undefined, 1), threads: `<threadedComment ref="B2" id="{AB-1}"${more}/>` })
+  assert.deepEqual((await draw(data(' done="1"'))).at(127, 21), GREY)
+  const sheet = await read(data('')), canvas = renderSheet({ ...sheet, rtl: true }, createCanvas, 1)
+  assert.deepEqual([[2, 22], [60, 22]].map(at => [...canvas.getContext('2d').getImageData(...at, 1, 1).data].slice(0, 3)), [PURPLE, WHITE])
 })
 
-test('merged cells have one mark, hidden and covered cells none', async () => {
+test('the note that stands for a thread decides about its cell', async () => {
+  const threads = '<threadedComment ref="A1" id="{ab-1}"/><threadedComment ref="C3" id="{AB-9}" done="1"/>'
+  assert.deepEqual((await read(book({ comments: comment('B2', undefined, 1), threads }))).marks, [{ r: 1, c: 1, thread: true, done: false }, { r: 2, c: 2, thread: true, done: true }])
+  // Without its thread, Excel shows it as a note.
+  assert.deepEqual((await read(book({ comments: comment('B2', undefined, 1) }))).marks, [{ r: 1, c: 1, thread: false, done: false }])
+})
+
+test('merged cells have one mark, hidden and covered cells none, but the box of a hidden one is shown', async () => {
   const { at } = await draw(book({ comments: comment('A1') + comment('B2'), merges: '<mergeCells><mergeCell ref="A1:B2"/></mergeCells>' }))
   assert.deepEqual([at(127, 1), at(63, 1), at(127, 21)], [RED, WHITE, WHITE])
   const hidden = await draw(book({ comments: comment('A1') + comment('A2'), rows: '<row r="1" hidden="1"/>', vml: shape(`${BOX}<x:Row>0</x:Row><x:Column>0</x:Column><x:Visible/>`) }))
-  assert.deepEqual([hidden.at(63, 1), hidden.at(100, 50)], [RED, WHITE])
+  assert.deepEqual([hidden.at(63, 1), hidden.at(100, 50)], [RED, YELLOW])
 })
 
 test('a mark stays in a cell smaller than itself', async () => {

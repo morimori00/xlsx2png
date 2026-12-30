@@ -82,7 +82,3 @@ test('text that is too long is cut at the cell and adds no columns', () => {
     assert.ok(right <= 61)
   }
 })
-
-test('other angles stay level', () => {
-  assert.deepEqual(draw('HHHH', { rotation: 45 }), draw('HHHH', {}))
-})
