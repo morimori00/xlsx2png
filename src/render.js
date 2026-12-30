@@ -2,6 +2,7 @@ import { drawBar, drawIcon } from './conditional.js'
 import { drawShape } from './drawing.js'
 import { drawButton } from './filter.js'
 import { lineHeight, SCRIPTS } from './fonts.js'
+import { drawSparkline } from './sparkline.js'
 import { cssFont, drawLines, px, wrap } from './text.js'
 
 const MAX_SIDE = 16384, MAX_AREA = 268435456
@@ -134,6 +135,10 @@ export function renderSheet(sheet, createCanvas, scale) {
     if (!icon) continue
     const size = Math.min(h - 2, w - 2, px(font) * 1.1)
     drawIcon(ctx, icon, x + 2, align.v === 'top' ? y + 2 : align.v === 'bottom' ? y + h - size - 2 : y + (h - size) / 2, size)
+  }
+  for (const s of sheet.sparklines ?? []) {
+    const { c, r } = s, m = mergeAt(r, c)
+    if (!m || (m.r === r && m.c === c)) drawSparkline(ctx, s, X[c], Y[r], X[(m?.c2 ?? c) + 1] - X[c], Y[(m?.r2 ?? r) + 1] - Y[r], scale)
   }
   for (const t of texts) drawText(ctx, t)
   for (const box of boxes) drawDiagonals(ctx, box)
