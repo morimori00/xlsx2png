@@ -67,6 +67,16 @@ function readLook(style, palette, theme, root) {
 
 const UNITS = { hundreds: 100, thousands: 1e3, tenThousands: 1e4, hundredThousands: 1e5, millions: 1e6, tenMillions: 1e7, hundredMillions: 1e8, billions: 1e9, trillions: 1e12 }
 
+/** Whether a text of the part is marked as Japanese; unlike older charts, these do not say the language of the chart itself. */
+function isJapanese(root) {
+  for (const nodes = [root]; nodes.length;) {
+    const node = nodes.pop()
+    if (node.attrs.lang) return /^ja/i.test(node.attrs.lang)
+    for (const k of node.kids) nodes.push(k)
+  }
+  return false
+}
+
 /** Model of a chartEx part, or null. `parts`: { chart, style, colors }, the last two may be missing. */
 export function readChartEx({ chart: root, style, colors }, theme, lookup, warn) {
   const chart = kid(root, 'chart'), plot = kid(chart, 'plotArea'), look = readLook(style, colors, theme, root)
@@ -127,7 +137,7 @@ export function readChartEx({ chart: root, style, colors }, theme, lookup, warn)
   const legend = kid(chart, 'legend')
   return {
     draw: drawChartEx, series, axes, font: look.font('categoryAxis'), title: title(kid(chart, 'title'), 'title', 'グラフ タイトル'), color: look.color,
-    legend: legend && { pos: legend.attrs.pos ?? 'r', align: legend.attrs.align ?? 'ctr', overlay: isOn(legend.attrs.overlay), font: look.font('legend', legend) },
+    legend: legend && { pos: legend.attrs.pos ?? 'r', align: legend.attrs.align ?? 'ctr', overlay: isOn(legend.attrs.overlay), font: look.font('legend', legend) }, japanese: isJapanese(root),
     area: look.paint('chartArea', kid(root, 'spPr'), '#ffffff', '#d9d9d9'), plot: look.paint('plotArea', kid(kid(plot, 'plotAreaRegion'), 'plotSurface') && kid(kid(kid(plot, 'plotAreaRegion'), 'plotSurface'), 'spPr'), null),
     connector: look.paint('seriesLine', null, null, '#d9d9d9'), banner: look.paint('axisTitle', null, '#a6a6a6')
   }
@@ -274,7 +284,7 @@ function drawChartEx(ctx, m, w, h) {
 
 function drawLegend(ctx, m, area, tree) {
   const { font, pos, align, overlay } = m.legend, line = lineOf(font), s = m.series[0], side = pos === 'l' || pos === 'r'
-  const entries = (tree ? tree.kids.slice(0, 500).map(n => [n.name, s.style(n.path, m.color(n.top))]) : s.kind === 'waterfall' ? ['増加', '減少', '合計'].map((t, i) => [t, s.style(-1, m.color(i))]) : m.series.map(x => [x.name, x.kind === 'paretoLine' ? { fill: x.style(-1).line } : x.style(-1)]))
+  const entries = (tree ? tree.kids.slice(0, 500).map(n => [n.name, s.style(n.path, m.color(n.top))]) : s.kind === 'waterfall' ? (m.japanese ? ['増加', '減少', '合計'] : ['Increase', 'Decrease', 'Total']).map((t, i) => [t, s.style(-1, m.color(i))]) : m.series.map(x => [x.name, x.kind === 'paretoLine' ? { fill: x.style(-1).line } : x.style(-1)]))
     .map(([text, style]) => { const t = fit(ctx, font, text, side ? (area.r - area.l) * 0.35 : area.r - area.l - 13); return { text: t, style, width: 13 + measure(ctx, font, t) } })
   const rows = [[]]
   let used = 0

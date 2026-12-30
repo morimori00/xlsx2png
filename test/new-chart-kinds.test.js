@@ -39,6 +39,19 @@ test('waterfall: bars float, totals start at zero, three colours', drawn, () => 
   near(box('#a5a5a5'), [153, 60, 182, 109])
 })
 
+test('waterfall: the words of the legend follow the language of the texts', drawn, () => {
+  const words = lang => {
+    const ctx = createCanvas(300, 200).getContext('2d'), texts = [], fillText = ctx.fillText.bind(ctx)
+    ctx.fillText = (text, ...at) => { texts.push(text); fillText(text, ...at) }
+    const { m } = model(page(data([['a', 'b']], [1, 2]), series('waterfall'), AXES, `<legend pos="b"><txPr><p><endParaRPr${lang}/></p></txPr></legend>`))
+    m.draw(ctx, m, 300, 200)
+    return texts.filter(t => /[A-Zぁ-龠]/.test(t))
+  }
+  assert.deepEqual(words(' lang="en-US"'), ['Increase', 'Decrease', 'Total'])
+  assert.deepEqual(words(''), ['Increase', 'Decrease', 'Total'])
+  assert.deepEqual(words(' lang="ja-JP"'), ['増加', '減少', '合計'])
+})
+
 test('histogram: Scott\'s rule, bin size, number of bins, underflow and overflow', () => {
   const names = (values, options) => histogram(values, { size: 0, count: 0, ...options }, String).map(b => `${b.name} ${b.value}`)
   // The bins that a picture of Excel shows for these values.
