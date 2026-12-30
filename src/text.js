@@ -20,21 +20,47 @@ const CHAR = `[${OPEN}]*[${CJK}][${STICK}]*`, WORD = `[^\\s${CJK}-]+(?:-+|[${STI
  */
 export const UNITS = new RegExp(`(?:${CHAR}|-*${WORD})(?:(?<=[${OPEN}])${CHAR}|(?<=[)\\]}])${WORD})*|-+|\\s+`, 'gu')
 
+/**
+ * Tells whether a piece still fits on the line. Measuring the whole line for every piece would take quadratic time, so this
+ * adds up the pieces, and measures the line only near its end, because kerning and joined letters make the sum inexact.
+ */
+function filler(ctx, width) {
+  let known = 0, since = 0
+  return (line, piece) => {
+    const w = ctx.measureText(piece).width
+    if (!line) [known, since] = [w, 0]
+    else if (known + (since + w) * 1.5 <= width) since += w
+    else {
+      const exact = ctx.measureText((line + piece).trimEnd()).width
+      if (exact > width) return false
+      ;[known, since] = [exact, piece.trim() ? 0 : w]
+    }
+    return known <= width
+  }
+}
+
 export function wrap(ctx, text, width) {
-  const lines = []
+  const lines = [], fits = filler(ctx, width)
   for (const paragraph of text.split('\n')) {
     let line = ''
-    for (const [unit] of paragraph.matchAll(UNITS)) {
-      if (!line || ctx.measureText((line + unit).trimEnd()).width <= width) line += unit
-      else { lines.push(line.trimEnd()); line = unit.trimStart() }
-      // A single unit wider than the cell is broken by character.
-      while (line.length > 1 && ctx.measureText(line.trimEnd()).width > width) {
-        const chars = [...line]
-        let n = 1
-        while (n < chars.length && ctx.measureText(chars.slice(0, n + 1).join('')).width <= width) n++
-        if (n >= chars.length) break
-        lines.push(chars.slice(0, n).join(''))
-        line = chars.slice(n).join('')
+    for (let [unit] of paragraph.matchAll(UNITS)) {
+      if (line && fits(line, unit)) { line += unit; continue }
+      if (line) { lines.push(line.trimEnd()); unit = unit.trimStart() }
+      line = ''
+      if (fits('', unit) || !unit.trim()) { line = unit; continue }
+      // A single unit wider than the cell is broken by character. The end may fit although a part of it does not: joined
+      // emoji and Arabic letters get narrower.
+      const chars = [...unit]
+      for (let i = 0, start = 0; i < chars.length; i++) {
+        if (!fits(line, chars[i]) && line) {
+          lines.push(line)
+          const rest = chars.length - i <= 2 * (i - start) + 16 ? chars.slice(i).join('') : ''
+          if (rest && fits('', rest)) { line = rest; break }
+          line = ''
+          start = i
+          fits('', chars[i])
+        }
+        line += chars[i]
       }
     }
     lines.push(line.trimEnd())
