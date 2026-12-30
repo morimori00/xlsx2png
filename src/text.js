@@ -10,7 +10,7 @@ export const cssFont = f => {
   return `${f.italic ? 'italic ' : ''}${w} ${px(f)}px ${names.map(quote).join(', ')}, ${FALLBACK}`
 }
 
-const CJK = '\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}\\u3000-\\u303f\\uff00-\\uffef'
+export const CJK = '\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}\\u3000-\\u303f\\uff00-\\uffef'
 // Characters that may not end a line, and those that may not start one, as measured in Excel.
 const OPEN = '（「『【〈《［｛〔￥(\\[{$', STICK = '、。，．・：；？！）」』】〉》］｝〕％℃ー々ゝゞヽヾぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ,.:;?!)\\]}%'
 const CHAR = `[${OPEN}]*[${CJK}][${STICK}]*`, WORD = `[^\\s${CJK}-]+(?:-+|[${STICK}]*)`
