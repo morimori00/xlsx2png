@@ -1,6 +1,7 @@
 import { drawBar, drawIcon } from './conditional.js'
 import { drawShape } from './drawing.js'
 import { lineHeight } from './fonts.js'
+import { drawRich, lineWidth, richHeight } from './rich.js'
 import { cssFont, drawLines, px, wrap } from './text.js'
 
 const MAX_SIDE = 16384, MAX_AREA = 268435456
@@ -67,9 +68,11 @@ export function renderSheet(sheet, createCanvas, scale) {
   const topLeft = new Map(merges.map(m => [m.r * 16384 + m.c, m]))
 
   // Rows without a stored height grow to fit their text; as in Excel, merged cells do not count.
-  for (const { r, c, type, text, style: { font, align } } of cells) {
+  for (const cell of cells) {
+    const { r, c, type, text, style: { font, align } } = cell
     if (!sheet.autoRows[r] || !text || !cols[c] || mergeAt(r, c)) continue
     const turned = direction(align)
+    if (cell.runs) { rows[r] = Math.min(546, Math.max(rows[r], richHeight(measure, cell, cols[c], turned))); continue }
     let lines = 1
     if (turned === 'stacked') lines = letters(text, 546).length
     else if (turned) {
@@ -134,7 +137,7 @@ export function renderSheet(sheet, createCanvas, scale) {
     const size = Math.min(h - 2, w - 2, px(font) * 1.1)
     drawIcon(ctx, icon, x + 2, align.v === 'top' ? y + 2 : align.v === 'bottom' ? y + h - size - 2 : y + (h - size) / 2, size)
   }
-  for (const t of texts) drawText(ctx, t)
+  for (const t of texts) (t.runs ? drawRich : drawText)(ctx, t)
   for (const box of boxes) drawDiagonals(ctx, box)
   drawBorders(ctx, cells, { X, Y, rows, cols, mergeAt })
   for (const s of sheet.shapes ?? []) {
@@ -152,11 +155,11 @@ function extendColumns(ctx, { cells, merges, rows, defaultCol }, cols, X, limit)
   const last = new Map() // row -> its rightmost text cell
   for (const cell of cells) if (cell.text && !(last.get(cell.r)?.c > cell.c)) last.set(cell.r, cell)
   const end = cols.length + MAX_EXTRA_COLS
-  for (const { r, c, type, text, style: { font, align } } of last.values()) {
+  for (const cell of last.values()) {
+    const { r, c, type, style: { align } } = cell
     if (type !== 's' || align.wrap || align.shrink || direction(align) || !rows[r] || !cols[c] || !['general', 'left', 'center'].includes(align.h)) continue
     if (merges.some(m => r >= m.r && r <= m.r2 && m.c2 >= c)) continue
-    ctx.font = cssFont(font)
-    const over = ctx.measureText(text.replaceAll('\n', '')).width + 2 * PAD + align.indent * 9 - cols[c]
+    const over = lineWidth(ctx, cell) + 2 * PAD + align.indent * 9 - cols[c]
     const need = X[c + 1] + (align.h === 'center' ? over / 2 : over)
     while (defaultCol && X.at(-1) < need && cols.length < end && X.at(-1) + defaultCol <= limit) {
       cols.push(defaultCol)
@@ -191,14 +194,14 @@ function layoutText(ctx, box, { X, cols, cellAt, mergeAt, blocked, covered }) {
   let lines, left = box.x, right = box.x + box.w
   // General numbers are rounded to the column instead, as without shrinking.
   if (align.shrink && box.value === undefined) {
-    const line = text.replaceAll('\n', ''), size = Math.max(1, font.size * Math.min(1, inner / ctx.measureText(line).width))
-    return { ...box, type: 's', lines: [line], h, boxH: box.h, indent, left, right, style: { ...box.style, font: { ...font, size } } }
+    const line = text.replaceAll('\n', ''), size = Math.max(1, font.size * Math.min(1, inner / lineWidth(ctx, box)))
+    return { ...box, ratio: size / font.size, type: 's', lines: [line], h, boxH: box.h, indent, left, right, style: { ...box.style, font: { ...font, size } } }
   }
   if (type === 'n') lines = [fitNumber(ctx, box, inner)]
   else if (align.wrap || align.h === 'justify' || align.h === 'distributed') lines = wrap(ctx, text, inner)
   else {
     lines = [text.replaceAll('\n', '')]
-    const over = ctx.measureText(lines[0]).width - inner
+    const over = lineWidth(ctx, box) - inner
     if (over > 0 && !m && type === 's' && align.h !== 'fill') {
       const free = i => i >= 0 && i < cols.length && !cellAt(r, i)?.text && !blocked.has(r * 16384 + i) && !mergeAt(r, i)
       let toRight = h === 'left' ? over : h === 'center' ? over / 2 : 0, toLeft = h === 'right' ? over : h === 'center' ? over / 2 : 0

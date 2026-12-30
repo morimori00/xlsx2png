@@ -3,6 +3,7 @@ import { applyTint } from './color.js'
 import { applyRules, formulaTexts, readRules } from './conditional.js'
 import { allShapes, readDrawing, readTheme } from './drawing.js'
 import { digitWidth } from './fonts.js'
+import { readRuns, runFonts } from './rich.js'
 import { builtinStyle, customStyles, paintTable, readTable } from './table.js'
 import { builtinFormats, formatColor, formatValue, general } from './format.js'
 import { CellError, parseRange } from './formula.js'
@@ -178,7 +179,7 @@ function parseRef(ref) {
   return r >= 0 && r < 1048576 && c < 16384 ? { r, c } : null
 }
 
-function readSheet(xml, { xfs, digitWidth }, strings, date1904, shapes, tables) {
+function readSheet(xml, { xfs, digitWidth, color }, strings, rich, date1904, shapes, tables) {
   const cells = [], blockers = [], rowInfo = new Map()
   let row = -1
   const root = parseXml(xml, 'row', node => {
@@ -192,6 +193,10 @@ function readSheet(xml, { xfs, digitWidth }, strings, date1904, shapes, tables) 
       if (tint) style = { ...style, font: { ...style.font, color: '#' + PALETTE[tint + 7].toLowerCase() } }
       const cell = { r: row, c: col, ...value, style }
       if (col >= 16384) continue
+      // A number format that adds something to the text leaves no place for the runs.
+      const at = c.attrs.t === 's' ? +kid(c, 'v')?.text : NaN
+      const runs = rich.has(at) && cell.text === strings[at] ? rich.get(at) : c.attrs.t === 'inlineStr' && readRuns(kid(c, 'is'), cell.text, color, unescape)
+      if (runs) cell.runs = runs
       if (cell.text || style.fill || Object.values(style.border).some(Boolean)) cells.push(cell)
       // A formula giving "" looks empty but still stops text overflowing from its neighbours.
       if (!cell.text && kid(c, 'f')) blockers.push(cell)
@@ -254,7 +259,7 @@ function styleTable(table, cells, rowInfo, plain) {
     const style = { ...own, font: { ...own.font }, fill: own.fill ?? fill ?? null, border: { ...own.border } }
     for (const key in font) if (own.font[key] === plain.font[key]) style.font[key] = font[key]
     for (const side of ['left', 'right', 'top', 'bottom']) style.border[side] = own.border[side] ?? border[side] ?? null
-    if (cell) cell.style = style
+    if (cell) { cell.style = style; if (cell.runs) cell.over = [{ font, plain: plain.font }] }
     else if (style.fill || Object.values(style.border).some(Boolean)) cells.push({ r, c, type: 's', text: '', style })
   })
 }
@@ -331,9 +336,13 @@ export async function readWorkbook(data) {
       if (!target) throw new Error(`Sheet ${JSON.stringify(which)} not found. Available: ${names.map(n => JSON.stringify(n)).join(', ') || '(none)'}`)
       const [sheetXml, stringsXml, stylesXml, themeXml] = await Promise.all([read(target.path), part('sharedStrings'), part('styles'), part('theme')])
       if (sheetXml === null) throw new Error(`Corrupt .xlsx file (${target.path} is missing)`)
-      const strings = []
-      if (stringsXml) parseXml(stringsXml, 'si', si => strings.push(richText(si)))
       const theme = readTheme(themeXml && parseXml(themeXml)), styles = readStyles(stylesXml && parseXml(stylesXml), theme.colors)
+      const strings = [], rich = new Map() // index of a string -> its runs, if it has several fonts
+      if (stringsXml) parseXml(stringsXml, 'si', si => {
+        const text = richText(si), runs = readRuns(si, text, styles.color, unescape)
+        if (runs) rich.set(strings.length, runs)
+        strings.push(text)
+      })
       const warned = new Set(), warn = message => { if (!warned.has(message)) console.warn(`xlsx2png: ${message}`); warned.add(message) }
 
       const related = await relations(read, target.path), drawing = related.find(r => r.type === 'drawing')?.path, drawingXml = drawing && await read(drawing)
@@ -352,12 +361,12 @@ export async function readWorkbook(data) {
       }
 
       const tables = (await Promise.all(related.filter(r => r.type === 'table').map(r => read(r.path)))).flatMap(xml => xml ? readTable(parseXml(xml), styles.tableStyle) ?? [] : [])
-      const sheet = readSheet(sheetXml, styles, strings, date1904, shapes, tables), rules = readRules(sheet.root, styles.dxfs, styles.color, styles.readDxf)
+      const sheet = readSheet(sheetXml, styles, strings, rich, date1904, shapes, tables), rules = readRules(sheet.root, styles.dxfs, styles.color, styles.readDxf)
       delete sheet.root
       const book = await makeBook(target, [...formulaTexts(rules), ...charts.flatMap(([, root]) => uncached(root))], rules.length > 0, xml => readValues(xml, styles, strings, date1904))
       if (rules.length) applyRules(sheet, rules, book, target.name, warn)
       for (const [s, root] of charts) s.model = readChart(root, theme, ref => cellsOf(ref, book), warn)
-      sheet.fonts = new Set([...sheet.cells.map(c => c.style.font.name), ...theme.fonts])
+      sheet.fonts = new Set([...sheet.cells.map(c => c.style.font.name), ...runFonts(sheet.cells), ...theme.fonts])
       return sheet
     }
   }

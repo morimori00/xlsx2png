@@ -218,6 +218,7 @@ export function applyRules(sheet, rules, book, name, warn) {
     }
     const { style } = cell, value = data.map.get(key)
     cell.style = { ...style, font: { ...style.font, ...state.font }, fill: state.fill ?? style.fill, border: { ...style.border, ...state.border } }
+    if (cell.runs) cell.over = [...cell.over ?? [], { font: state.font }]
     if (state.code && typeof value === 'number') { cell.text = formatValue(value, state.code, book.date1904); delete cell.value }
     if (state.hide && cell.text) { cell.text = ''; blockers.push({ r: state.r, c: state.c }) }
     cell.bar = state.bar
