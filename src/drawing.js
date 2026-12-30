@@ -9,6 +9,7 @@ import { calculate, outline } from './outline.js'
 import { drawShadows, readShadows } from './shadow.js'
 import { drawSlicer } from './slicer.js'
 import { cssFont, drawLines, UNITS } from './text.js'
+import { paragraphReader } from './paragraphs.js'
 import { drawVertical, readTurn, turnBox, verticalLength } from './vertical.js'
 import { isOn, kid, kids, number } from './xml.js'
 import { drawDiagram } from './smartart.js'
@@ -58,7 +59,7 @@ export function readFont(props, theme, base) {
     latin: face('latin', 'lt'), ea: face('ea', 'ea'), size: a.sz === undefined ? base.size : clamp(number(a.sz, 1000) / 100, 1, 409),
     bold: a.b === undefined ? base.bold : isOn(a.b), italic: a.i === undefined ? base.italic : isOn(a.i),
     underline: a.u === undefined ? base.underline : a.u !== 'none', strike: a.strike === undefined ? base.strike : a.strike !== 'noStrike',
-    color: readFill(props, theme, base.color) ?? '#00000000'
+    color: readFill(props, theme, base.color) ?? '#00000000', spacing: a.spc === undefined ? base.spacing : clamp(number(a.spc, 0) / 100 * 96 / 72, -100, 100)
   }
 }
 export const baseFont = (theme, set, size, color) => ({
@@ -70,16 +71,28 @@ const LATIN = '\\0-\\xa0\\xa2\\xa3\\xa5\\xa6\\xa9\\xab\\xac\\xae\\xb5\\xbb\\xc0-
 const SCRIPTS = new RegExp(`([${LATIN}]+)|[^${LATIN}]+`, 'g')
 const splitFonts = (text, font) => (text ? [...text.matchAll(SCRIPTS)] : [['', undefined]]).map(([t, latin]) => ({ text: t, font: { ...font, name: latin ? font.latin : font.ea } }))
 
-/** Paragraphs of a text body: [{ align, runs: [{ text, font, field? }] }]; [] without any text. */
+/**
+ * Lines of a text body up to their breaks: [{ align, runs: [{ text, font, field? }], look, first, last }]; [] without any text.
+ * `look` is that of the whole paragraph, see paragraphs.js; `first` and `last` tell where the line is in it.
+ */
 export function readText(body, theme, base, align = 'left') {
+  const reader = paragraphReader(body, theme, (node, fallback) => readFill({ kids: [{ name: 'solidFill', attrs: {}, kids: node.kids }] }, theme, fallback))
   const paragraphs = kids(body, 'p').flatMap(p => {
-    const props = kid(p, 'pPr'), own = readFont(kid(props, 'defRPr'), theme, base), lines = [[]]
+    const props = kid(p, 'pPr'), { level, attr, look } = reader.read(props, p.kids.some(k => /^(r|fld)$/.test(k.name) && kid(k, 't')?.text))
+    const own = readFont(kid(props, 'defRPr'), theme, readFont(kid(level, 'defRPr'), theme, base)), lines = [[]]
     for (const k of p.kids) {
       if (k.name === 'br') lines.push([])
       else if (k.name === 'r' || k.name === 'fld') lines.at(-1).push(...splitFonts(kid(k, 't')?.text ?? '', readFont(kid(k, 'rPr'), theme, own)).map((run, i) => k.name === 'fld' ? { ...run, field: i ? '' : k.attrs.type } : run))
     }
     const empty = readFont(kid(p, 'endParaRPr') ?? kid(kid(p, 'r'), 'rPr'), theme, own)
-    return lines.map(l => ({ align: { ctr: 'center', r: 'right', l: 'left' }[props?.attrs.algn] ?? align, runs: l.length ? l : splitFonts('', empty) }))
+    const made = lines.map((l, i) => ({ align: { ctr: 'center', r: 'right', l: 'left' }[attr('algn')] ?? align, runs: l.length ? l : splitFonts('', empty), look, first: !i, last: i === lines.length - 1 }))
+    // The text has shrunk to fit into its shape, to whole points; margins and spaces have not.
+    if (reader.scale < 1) for (const { runs } of made) for (const run of runs) run.font = { ...run.font, size: Math.max(1, Math.round(run.font.size * reader.scale)) }
+    if (look.bullet) {
+      const { text, font } = look.bullet(made.flatMap(l => l.runs).find(r => r.text).font)
+      look.bullet = splitFonts(text, font)
+    }
+    return made
   })
   return paragraphs.some(p => p.runs.some(r => r.text)) ? paragraphs : []
 }
@@ -333,18 +346,44 @@ function drawLine(ctx, s, points) {
   drawEnd(ctx, tail, ...b.tip, b.angle, s)
 }
 
-/** Width at a large size, scaled down: at small ones a canvas may round every letter to whole pixels, unlike Excel. */
-function levelWidth(ctx, font, text) {
-  ctx.font = cssFont({ ...font, size: font.size * 64 })
-  return ctx.measureText(text).width / 64
+/** Does something with the space that a font has between its letters. */
+function spaced(ctx, { spacing }, scale, use) {
+  if (!spacing) return use()
+  ctx.letterSpacing = `${spacing * scale}px`
+  try { return use() } finally { ctx.letterSpacing = '0px' }
 }
 
-/** Breaks paragraphs into lines: [{ align, width, height, font, parts: [{ font, text }] }]; width is without spaces at the end. */
+/** Width at a large size, scaled down: at small ones a canvas may round every letter to whole pixels, unlike Excel. */
+function levelWidth(ctx, font, text) {
+  return spaced(ctx, font, 64, () => { ctx.font = cssFont({ ...font, size: font.size * 64 }); return ctx.measureText(text).width / 64 })
+}
+
+/**
+ * Breaks paragraphs into lines: [{ align, width, height, font, parts: [{ font, text }], left, room, bullet, space, gap }]; width is without
+ * spaces at the end. `left` and `room` are where the line can be, `gap` the space above it, `bullet` its [{ font, text }] at `hang` px from `left`.
+ */
 export function layoutText(ctx, text, inner, wrap = true, textWidth = levelWidth) {
   const lines = []
-  for (const { align, runs } of text) {
-    let line, end
-    const start = () => { lines.push(line = { align, width: 0, parts: [], fonts: [] }); end = 0 }
+  let after = null // the space below the last paragraph
+  const whole = inner
+  for (const { align, runs, look, first, last } of text) {
+    let line, end, begun = false
+    const start = () => {
+      lines.push(line = { align, width: 0, parts: [], fonts: [], left: look?.left ?? 0, space: look?.space })
+      end = 0
+      if (look && first && !begun) {
+        line.before = [after, look.before]
+        if (look.bullet) {
+          line.bullet = look.bullet
+          // The text stands at its margin, or right after a bullet that reaches further.
+          const hang = look.indent + look.bullet.reduce((sum, b) => sum + textWidth(ctx, b.font, b.text), 0)
+          line.hang = look.indent - Math.max(0, hang)
+          line.left += Math.max(0, hang)
+        } else line.left += look.indent
+      }
+      begun = true
+      inner = line.room = Math.max(1, whole - line.left - (look?.right ?? 0))
+    }
     const add = (font, piece) => {
       const last = line.parts.at(-1), width = textWidth(ctx, font, piece)
       if (last?.font === font) last.text += piece
@@ -375,20 +414,30 @@ export function layoutText(ctx, text, inner, wrap = true, textWidth = levelWidth
       }
     }
     if (!line.fonts.length) line.fonts.push(runs[0].font)
+    if (last) after = look.after
   }
   for (const line of lines) {
     line.font = line.fonts.reduce((a, b) => shapeLineHeight(b) > shapeLineHeight(a) ? b : a)
-    line.height = line.font.height ?? shapeLineHeight(line.font)
+    line.natural = line.height = line.font.height ?? shapeLineHeight(line.font)
+    if (line.space) line.height = line.space.px ?? line.natural * line.space.times
   }
+  const size = (space, line) => space ? space.px ?? space.times * line.natural : 0
+  for (const [i, line] of lines.entries()) line.gap = i && line.before ? size(line.before[0], lines[i - 1]) + size(line.before[1], line) : 0
   return lines
 }
+
+/** Px from the top of a line to its base line. As measured in Excel, that is at three quarters of a line with a height of its own. */
+const baseOf = (line, ascent, descent) => line.space && line.space.times !== 1 ? line.height * 0.75 : (line.height - ascent - descent) / 2 + ascent
 
 export function drawTextBox(ctx, box, w, h, pad = [0, 0]) {
   if (box.turn) { [box, w, h] = turnBox(ctx, box, w, h, pad); pad = [0, 0] }
   const { text, inset, wrap, valign, clip, turn } = box, [padX, padY] = pad, upright = turn?.upright
   const left = inset[0] + padX, top = inset[1] + padY, inner = Math.max(1, w - left - inset[2] - padX)
   const lines = layoutText(ctx, text, inner, wrap, upright && ((ctx, font, text) => verticalLength(ctx, font, text, upright, levelWidth)))
-  const total = lines.reduce((sum, l) => sum + l.height, 0), room = h - top - inset[3] - padY
+  const extent = line => { ctx.font = cssFont(line.font); const { fontBoundingBoxAscent: a, fontBoundingBoxDescent: d } = ctx.measureText('0'); return [a, d] }
+  // Below its base line, the last line takes no more than it would without a height of its own.
+  const end = lines.at(-1), [up, down] = end ? extent(end) : [0, 0], spare = end?.space ? Math.max(0, end.height - baseOf(end, up, down) - (end.natural + down - up) / 2) : 0
+  const total = lines.reduce((sum, l) => sum + l.height + l.gap, -spare), room = h - top - inset[3] - padY
   let y = top + (valign === 'center' ? (room - total) / 2 : valign === 'bottom' ? room - total : 0)
   if (clip) {
     ctx.beginPath()
@@ -396,20 +445,23 @@ export function drawTextBox(ctx, box, w, h, pad = [0, 0]) {
     ctx.clip()
   }
   ctx.textAlign = 'left'
-  for (const { align, parts, font, height } of lines) {
-    ctx.font = cssFont(font)
-    const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } = ctx.measureText('0')
-    const lineTop = turn?.ltr ? h - y - height : y, base = lineTop + (height - ascent - descent) / 2 + ascent
+  for (const line of lines) {
+    const { align, parts, height } = line, [ascent, descent] = extent(line)
+    y += line.gap
+    const lineTop = turn?.ltr ? h - y - height : y, base = lineTop + baseOf(line, ascent, descent), middle = base + (descent - ascent) / 2
     // Aligned by the width it is drawn with, which can differ a little from the one lines are broken by.
-    const level = (ctx, font, text) => { ctx.font = cssFont(font); return ctx.measureText(text).width }
+    const level = (ctx, font, text) => spaced(ctx, font, 1, () => { ctx.font = cssFont(font); return ctx.measureText(text).width })
     const drawn = (part, text = part.text) => upright ? verticalLength(ctx, part.font, text, upright, level) : level(ctx, part.font, text)
     const width = parts.reduce((sum, p, i) => sum + drawn(p, i === parts.length - 1 ? p.text.trimEnd() : p.text), 0)
-    let x = left + (align === 'center' ? (inner - width) / 2 : align === 'right' ? inner - width : 0)
-    for (const part of parts) {
+    const start = left + line.left + (align === 'center' ? (line.room - width) / 2 : align === 'right' ? line.room - width : 0)
+    let x = start + (line.hang ?? 0)
+    for (const part of [...line.bullet ?? [], ...parts]) {
+      if (part === parts[0]) x = start
       const w = drawn(part)
+      ctx.font = cssFont(part.font)
       ctx.fillStyle = part.font.color
-      if (upright) drawVertical(ctx, part.font, part.text, x, lineTop + height / 2, base, upright, level)
-      else ctx.fillText(part.text, x, base)
+      if (upright) drawVertical(ctx, part.font, part.text, x, middle, base, upright, level)
+      else spaced(ctx, part.font, 1, () => ctx.fillText(part.text, x, base))
       drawLines(ctx, part.font, x, base, w)
       x += w
     }

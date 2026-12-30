@@ -58,7 +58,7 @@ const STOP = /^[、。，．]/, SMALL = /^[ぁぃぅぇぉっゃゅょゎゕゖ�
 /** The parts of a text that are drawn as one, with their length along the line. `measure(ctx, font, text)` gives the width of level text. */
 const pieces = (ctx, font, text, upright, measure) => (text.match(PIECES[upright]) ?? []).map(piece => {
   const square = SQUARE.test(piece)
-  return { piece, square, length: square ? px(font) : upright === 'all' ? shapeLineHeight(font) : measure(ctx, font, piece) }
+  return { piece, square, length: square ? px(font) + (font.spacing ?? 0) : upright === 'all' ? shapeLineHeight(font) : measure(ctx, font, piece) }
 })
 
 export const verticalLength = (ctx, font, text, upright, measure) => pieces(ctx, font, text, upright, measure).reduce((sum, p) => sum + p.length, 0)
