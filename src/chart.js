@@ -1,3 +1,4 @@
+import { drawDataTable, layoutDataTable, readDataTable } from './chart-table.js'
 import { seriesColor } from './color.js'
 import { baseFont, drawTextBox, emu, layoutText, readFill, readFont, readLine, readText, stroke } from './drawing.js'
 import { drawErrorBars, errorSpans, readErrorBars } from './errorbars.js'
@@ -133,11 +134,10 @@ export function readChart(root, theme, lookup, warn) {
       bars: bars && ['upBars', 'downBars'].map((n, i) => { const p = kid(kid(bars, n), 'spPr'); return { fill: readFill(p, theme, i ? '#404040' : '#ffffff'), ...readLine(kid(p, 'ln'), theme, '#000000', 1) } })
     })
   }
-  if (kid(plot, 'dTable')) warn('the data table of a chart is not drawn')
   if (!groups.length) return null
   groups.sort((a, b) => TYPES.indexOf(a.type) - TYPES.indexOf(b.type))
 
-  const legend = kid(chart, 'legend'), props = kid(root, 'spPr'), all = groups.flatMap(g => g.series)
+  const legend = kid(chart, 'legend'), table = kid(plot, 'dTable'), props = kid(root, 'spPr'), all = groups.flatMap(g => g.series)
   const untitled = on(chart, 'autoTitleDeleted', theme)
   let title = readTitle(kid(chart, 'title'), theme, { ...font, size: font.size * 1.8, bold: true }, lookup)
   if (title?.auto || (!title && !kid(chart, 'title') && !untitled && all.length === 1 && all[0].name)) {
@@ -147,6 +147,7 @@ export function readChart(root, theme, lookup, warn) {
   return {
     japanese: /^ja/i.test(val(root, 'lang')),
     date1904, font, title, groups, axes: new Map(plot.kids.filter(k => /Ax$/.test(k.name)).map(k => readAxis(k, theme, font, lookup)).map(a => [a.id, a])),
+    table: table && readDataTable(table, theme, textFont(table, theme, font), name => on(table, name, theme)),
     layout: readLayout(plot), plot: { fill: readFill(kid(plot, 'spPr'), theme), ...readLine(kid(kid(plot, 'spPr'), 'ln'), theme) }, blanks: val(chart, 'dispBlanksAs', theme.excel2007 ? 'gap' : 'zero'),
     fill: readFill(props, theme, '#ffffff'), ...readLine(kid(props, 'ln'), theme, '#868686', 1), rounded: on(root, 'roundedCorners', theme),
     legend: legend && { side: val(legend, 'legendPos', 'r'), overlay: on(legend, 'overlay', theme), layout: readLayout(legend), font: textFont(legend, theme, font), hidden: new Set(kids(legend, 'legendEntry').filter(e => isOn(val(e, 'delete', '0'))).map(e => num(e, 'idx', -1))) }
@@ -155,7 +156,7 @@ export function readChart(root, theme, lookup, warn) {
 
 // ---- Drawing ----
 
-export { categoryScale, drawTitle, label, textSize, valueScale, widthOf } // for surface.js
+export { categoryScale, drawMarker, drawTitle, label, named, textSize, valueScale, widthOf } // for surface.js and chart-table.js
 
 const named = (font, text) => ({ ...font, name: /[^\0-\u024f]/.test(text) ? font.ea : font.latin })
 const widthOf = (ctx, font, text) => { ctx.font = cssFont(named(font, text)); return ctx.measureText(text).width }
@@ -222,7 +223,7 @@ function categoryScale(axis, series, date1904) {
   if (slots > 20000) return plain
   const serial = i => unit === 'days' ? first + i : Date.UTC(unit === 'years' ? first + i : Math.floor((first + i) / 12), unit === 'years' ? 0 : (first + i) % 12, 1) / 864e5 + 25569
   const every = axis.major ? Math.max(1, Math.round(axis.major * ({ days: 1, months: 30.4, years: 365 }[axis.majorTime] ?? 1) / { days: 1, months: 30.4, years: 365 }[unit])) : undefined
-  return { count: slots, first: unit === 'days' ? first - shift : 1, slot: i => days[i] === undefined ? null : at(days[i]) - first, text: i => formatValue(serial(i) - shift, axis.code ?? source.codes[0], date1904), every }
+  return { dated: true, count: slots, first: unit === 'days' ? first - shift : 1, slot: i => days[i] === undefined ? null : at(days[i]) - first, text: i => formatValue(serial(i) - shift, axis.code ?? source.codes[0], date1904), every }
 }
 
 const total = (group, i) => group.series.reduce((sum, s) => sum + Math.abs(s.values[i] ?? 0), 0)
@@ -382,6 +383,8 @@ function drawLegend(ctx, m, area, w, h) {
   })
 }
 
+const TABLE_GAP = 10 // between the axis labels and a data table that does not replace them
+
 /** Charts with axes: columns, bars, lines, areas, scatter, bubbles and stock. */
 function drawPlot(ctx, m, groups, area, inner) {
   // Each pair of axes: x runs along the categories (or the x values of a scatter chart), y along the values.
@@ -403,7 +406,7 @@ function drawPlot(ctx, m, groups, area, inner) {
       return { ...e, spans: e.x ? errorSpans(e, xs, xs, pair.x.log > 1) : errorSpans(e, s.values, g.spans[k].map(span => span?.[1]), pair.y.log > 1, share) }
     }))
   }
-  const all = [...pairs.values()]
+  const all = [...pairs.values()], host = m.table && all.find(p => !p.scatter), loose = host?.swap && !inner
   // Trendlines come first, because the axes make room for them. On a category axis x counts from 1, on one of days it is the date.
   let work = 1e7 // for all of them together: every series can have many, and each looks at all points several times
   for (const p of all) {
@@ -432,7 +435,8 @@ function drawPlot(ctx, m, groups, area, inner) {
         p.xs = valueScale(p.x, least(xs), most(xs), wide / 2.5)
         p.xCode = p.x.code ?? series[0]?.cats?.codes[0] ?? 'General'
       } else {
-        const c = categoryScale(p.x, series, m.date1904), between = p.y.between || c.count === 1
+        const c = categoryScale(p.x, series, m.date1904), above = !!host && !p.swap && !c.dated, between = p.y.between || c.count === 1 || above
+        p.joined = above && p === host
         // A forecast adds empty categories, outside of all groups; also to a hidden second axis, whose series stay above the others.
         const far = all.filter(q => q === p || (p.x.hidden && !q.scatter)).flatMap(q => q.curves).flatMap(c => c.points.map(b => b[0]))
         const count = Math.max(c.count, Math.min(20000, Math.ceil(most(far) - (between ? 0.5 : 0) - 1e-9) + 1)), added = Array.from({ length: count - c.count }, (_, i) => [c.count + i, ''])
@@ -461,7 +465,7 @@ function drawPlot(ctx, m, groups, area, inner) {
     if (values) out.items = values.map(v => ({ t: place(scale.at(v)), lines: [formatValue(v / axis.units, code, m.date1904)] }))
     else out.items = Array.from({ length: scale.count }, (_, i) => ({ t: place(scale.at(i)), lines: [scale.text(i)] }))
     out.ticks = values ? out.items.map(i => i.t) : Array.from({ length: scale.count + (scale.between ? 1 : 0) }, (_, i) => scale.between ? i / scale.count : i / Math.max(1, scale.count - 1))
-    if (axis.hidden || axis.labels === 'none') { out.items = []; return out }
+    if (axis.hidden || axis.labels === 'none' || (isX && p.joined)) { out.items = []; return out }
     const line = axis.font.size * 1.6, widths = out.items.map(i => widthOf(ctx, axis.font, i.lines[0])), widest = Math.max(0, ...widths)
     if (vertical) {
       const every = axis.skip ?? Math.max(1, Math.ceil(line * 0.9 / (size / Math.max(1, out.items.length))))
@@ -489,10 +493,11 @@ function drawPlot(ctx, m, groups, area, inner) {
   }
 
   const titleRoom = axis => axis.title && !axis.hidden && !axis.title.overlay ? textSize(ctx, axis.title.text, (area.b - area.t) * 0.9)[1] + 4 : 0
-  let plot = { ...area }, axes = []
+  let plot = { ...area }, axes = [], table = null, shift = 0
   for (let pass = 0; pass < 3; pass++) {
     measure(plot)
     axes = all.flatMap(p => [addLevels(layoutAxis(p, p.x, plot), (p.swap ? area.r - area.l : area.b - area.t) * 0.4), layoutAxis(p, p.y, plot)])
+    if (host) table = layoutDataTable(ctx, m, host, groups, loose ? area : plot, loose, inner ? m.size : [area.r - area.l, area.b - area.t])
     if (inner) break
     plot = { ...area }
     const room = { l: 0, r: 0, t: 0, b: 0 }
@@ -502,6 +507,10 @@ function drawPlot(ctx, m, groups, area, inner) {
       room[side] += (through ? Math.max(0, a.extent - length) : a.extent) + titleRoom(a.axis)
       // The last label of a horizontal value axis is centred on the end of the plot.
       if (!a.vertical && a.items.length && !a.angle && (!a.isX || a.scale.ticks)) room.r = Math.max(room.r, widthOf(ctx, a.axis.font, a.items.at(-1).lines[0]) / 2)
+    }
+    if (table) {
+      if (!loose) { shift = Math.max(0, table.name - room.l); room.l += shift }
+      room.b += table.height + (host.joined ? 0 : TABLE_GAP)
     }
     plot.l += room.l; plot.r -= room.r; plot.t += room.t + (room.t ? 0 : 4); plot.b -= room.b
     if (plot.r - plot.l < 10 || plot.b - plot.t < 10) return
@@ -537,7 +546,7 @@ function drawPlot(ctx, m, groups, area, inner) {
       return t === null ? null : point(t, v)
     }, e => e.x ? p.xs : p.ys, e => e.x !== p.swap)
     if (g.type === 'barChart') drawBars(ctx, g, p, point, labels, errors)
-    else if (g.type === 'areaChart') drawAreas(ctx, g, p, point, labels, errors)
+    else if (g.type === 'areaChart') drawAreas(ctx, g, p, point, labels, errors, m.blanks)
     else if (p.scatter) drawPoints(ctx, g, p, point, labels, errors, Math.min(plot.r - plot.l, plot.b - plot.t))
     else drawSeriesLines(ctx, g, p, point, labels, errors, m.blanks)
     for (const { t, points, lines } of p.curves.filter(c => c.g === g)) {
@@ -575,9 +584,13 @@ function drawPlot(ctx, m, groups, area, inner) {
     if (axis.title) {
       const [tw, th] = textSize(ctx, axis.title.text, (vertical ? plot.b - plot.t : plot.r - plot.l) * 0.9), at = axis.title.layout, angle = axis.title.rotation ?? (vertical ? axis.title.upright ? 0 : -90 : 0)
       const [bw, bh] = angle % 180 ? [th, tw + 2] : [tw + 2, th], box = inner ? m : null
-      const x = vertical ? a.far ? X(1) + a.extent + 4 : X(0) - a.extent - bw - 4 : (plot.l + plot.r - bw) / 2, y = vertical ? (plot.t + plot.b - bh) / 2 : a.far ? plot.t - a.extent - bh - 2 : plot.b + a.extent + 2
+      const x = vertical ? a.far ? X(1) + a.extent + 4 : X(0) - a.extent - bw - 4 - shift : (plot.l + plot.r - bw) / 2, y = vertical ? (plot.t + plot.b - bh) / 2 : a.far ? plot.t - a.extent - bh - 2 : plot.b + a.extent + 2 + (host?.joined ? table.height : 0)
       drawTitle(ctx, axis.title, at && box ? at.x * (area.r - area.l) + area.l : x, y, bw, bh, angle)
     }
+  }
+  if (table) {
+    const under = axes.filter(a => !a.vertical && !a.far).map(a => Math.max(0, a.extent - a.edge * (plot.b - plot.t)) + titleRoom(a.axis))
+    drawDataTable(ctx, m, loose ? table : { ...table, left: plot.l, right: plot.r }, plot.b + (host.joined ? 0 : Math.max(0, ...under) + TABLE_GAP))
   }
   drawLabels(ctx, m, labels)
   for (const note of notes) drawTrendLabel(ctx, ...note, ...m.size)
@@ -613,17 +626,22 @@ function drawBars(ctx, g, p, point, labels, errors) {
 
 const middle = p => i => p.xs.slot(i) === null ? null : p.xs.at(p.xs.slot(i))
 
-function drawAreas(ctx, g, p, point, labels, errors) {
+function drawAreas(ctx, g, p, point, labels, errors, blanks) {
   const base = p.ys.min > 0 ? p.ys.min : 0, stacked = /stacked/i.test(g.grouping)
   g.series.forEach((s, k) => {
-    const spots = g.spans[k].map((span, i) => [p.xs.slot(i), span ?? [base, base]]).filter(([at]) => at !== null).sort((a, b) => a[0] - b[0])
-    if (!spots.length) return
-    ctx.beginPath()
-    trace(ctx, spots.map(([at, span]) => point(p.xs.at(at), span[1])), false)
-    trace(ctx, spots.reverse().map(([at, span]) => point(p.xs.at(at), stacked ? span[0] : base)), false, false)
-    ctx.closePath()
-    if (s.fill) { ctx.fillStyle = s.fill; ctx.fill() }
-    stroke(ctx, s)
+    const spots = g.spans[k].map((span, i) => [p.xs.slot(i), span ?? [base, base], s.values[i] === null]).filter(([at]) => at !== null).sort((a, b) => a[0] - b[0])
+    // As in Excel for Mac, an area ends at a gap, but not in a stack.
+    const runs = [[]]
+    for (const spot of spots) if (spot[2] && blanks === 'gap' && !stacked) runs.push([]); else runs.at(-1).push(spot)
+    for (const run of runs) {
+      if (!run.length) continue
+      ctx.beginPath()
+      trace(ctx, run.map(([at, span]) => point(p.xs.at(at), span[1])), false)
+      trace(ctx, run.reverse().map(([at, span]) => point(p.xs.at(at), stacked ? span[0] : base)), false, false)
+      ctx.closePath()
+      if (s.fill) { ctx.fillStyle = s.fill; ctx.fill() }
+      stroke(ctx, s)
+    }
     s.values.forEach((v, i) => {
       const l = labelOf(s, i), text = labelText(l, s, i), at = p.xs.slot(i)
       if (text && v !== null && at !== null) labels.push([l, text, ...point(p.xs.at(at), (g.spans[k][i][1] + (stacked ? g.spans[k][i][0] : base)) / 2)])
