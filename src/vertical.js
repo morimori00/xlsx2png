@@ -12,7 +12,7 @@ const DIRECTIONS = new Map([
   ['wordArtVertRtl', { quarter: 1, upright: 'all' }], ['wordArtVert', { quarter: 1, upright: 'all', ltr: true }]
 ])
 
-/** How the attributes of a <bodyPr> turn the text, null for level text. `angle` in degrees; `level` when it ignores the turn of the shape. */
+/** How the attributes of a <bodyPr> turn the text, null for level text. `angle` in degrees; `level` when it ignores how the shape is turned and flipped. */
 export function readTurn({ vert, rot, upright }) {
   const direction = DIRECTIONS.get(vert), level = isOn(upright), angle = number(rot, 0) / 60000 % 360
   return direction || level || angle ? { ...direction, level, angle } : null
@@ -24,13 +24,16 @@ export function readTurn({ vert, rot, upright }) {
  */
 export function turnBox(ctx, box, w, h, [padX, padY]) {
   const { inset: [l, t, r, b], rotation, clip, turn: { quarter, angle, level } } = box
+  if (level) {
+    // As in Excel, everything else then applies as if the shape were not turned. One on its side has the room it now takes.
+    ctx.translate(w / 2, h / 2)
+    ctx.rotate(-rotation * Math.PI / 180)
+    if ((rotation % 180 + 180 + 45) % 180 >= 90) [w, h, padX, padY] = [h, w, padY, padX]
+    ctx.translate(-w / 2, -h / 2)
+  }
   let width = Math.max(1, w - l - r - 2 * padX), height = Math.max(1, h - t - b - 2 * padY)
   ctx.translate(l + padX + width / 2, t + padY + height / 2)
-  if (level) {
-    ctx.rotate(-rotation * Math.PI / 180)
-    // Level text in a shape that lies on its side has the room the shape now takes.
-    if ((rotation % 180 + 180 + 45) % 180 >= 90) [width, height] = [height, width]
-  } else ctx.rotate(angle * Math.PI / 180)
+  ctx.rotate(angle * Math.PI / 180)
   if (clip) {
     ctx.beginPath()
     ctx.rect(-width / 2 - l, -height / 2 - t, width + l + r, height + t + b)

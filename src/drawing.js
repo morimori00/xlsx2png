@@ -227,7 +227,7 @@ export function drawShape(ctx, s, x, y, w, h) {
       const [l, t, r, b] = box ?? [0, 0, w, h]
       ctx.translate(s.flipH ? w - r : l, s.flipV ? h - b : t)
       // Excel turns the text of a vertically flipped shape upside down, and leaves it alone in a horizontally flipped one.
-      if (s.flipV) { ctx.translate(r - l, b - t); ctx.scale(-1, -1) }
+      if (s.flipV && !s.turn?.level) { ctx.translate(r - l, b - t); ctx.scale(-1, -1) }
       drawTextBox(ctx, s, r - l, b - t, box ? [0, 0] : s.kind === 'ellipse' ? [w * 0.1464, h * 0.1464] : [radius * 0.2929, radius * 0.2929])
     }
   }

@@ -12,9 +12,9 @@ const run = (text, size = 1000) => `<r><rPr sz="${size}"><solidFill><srgbClr val
  * Draws the text of a shape without fill, 100 px from the corner of the canvas, and returns the box around its ink, from
  * the corner of the shape. Paragraphs are separated by "|".
  */
-const draw = (body, text = 'HHHH', { w = 120, h = 120, align = 'l', rotation = 0, kind = 'rect' } = {}) => {
+const draw = (body, text = 'HHHH', { w = 120, h = 120, align = 'l', rotation = 0, flip = '', kind = 'rect' } = {}) => {
   const paragraphs = text.split('|').map(t => `<p><pPr algn="${align}"/>${run(t)}</p>`).join('')
-  const [shape] = readDrawing(parseXml(`<wsDr><twoCellAnchor><from/><to/><sp><spPr><xfrm rot="${rotation * 60000}"/><prstGeom prst="${kind}"/></spPr>
+  const [shape] = readDrawing(parseXml(`<wsDr><twoCellAnchor><from/><to/><sp><spPr><xfrm rot="${rotation * 60000}" ${flip}/><prstGeom prst="${kind}"/></spPr>
     <txBody><bodyPr ${body}/>${paragraphs}</txBody></sp></twoCellAnchor></wsDr>`), readTheme(null))
   const canvas = createCanvas(w + 200, h + 200), ctx = canvas.getContext('2d')
   drawShape(ctx, shape, 100, 100, w, h)
@@ -95,13 +95,17 @@ test('rot turns the text around the middle of its box', () => {
   assert.deepEqual(draw('rot="21600000"'), draw(''))
 })
 
-test('upright text ignores the turn of the shape and its own', () => {
+test('upright text ignores the turn and the flip of the shape, but not its own turn', () => {
   const at = 'anchor="ctr" upright="1"', options = { align: 'ctr' }, level = draw(at, 'HHHH', options)
   for (const rotation of [30, 90, 200, -80]) {
     const { w, h, x, y } = draw(at, 'HHHH', { ...options, rotation })
     near(w, level.w, 1); near(h, level.h, 1); near(x, 60); near(y, 60)
   }
-  assert.deepEqual(draw(`${at} rot="5400000"`, 'HHHH', options), level)
+  // As in Excel for Mac 16.94: insets, rot and vert apply as if the shape were not turned.
+  const same = (a, b) => { for (const side of ['left', 'top', 'right', 'bottom']) near(a[side], b[side], 1) }
+  for (const more of ['lIns="381000" tIns="190500" rIns="0" bIns="0"', 'rot="5400000"', 'vert="vert"']) {
+    for (const turned of [{ rotation: 90 }, { rotation: 180 }, { flip: 'flipV="1"' }]) same(draw(`upright="1" ${more}`, 'HH', turned), draw(more, 'HH'))
+  }
   // A shape on its side gives level text its short side to wrap in. The cell anchor holds the turned box.
   const box = { w: 50, h: 160, rotation: 90 }
   assert.ok(draw('upright="1"', 'HHHH HHHH', box).h > 1.5 * draw('upright="1"', 'HHHH', box).h)
