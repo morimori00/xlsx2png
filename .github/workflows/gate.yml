@@ -1,0 +1,90 @@
+# After CI has passed on a pull request of the daily rendering task: judges it with .github/gate.mjs, comments the result,
+# and merges it if every condition is met.
+# workflow_run always uses this file and the scripts as they are on main, never those of the pull request.
+name: Gate
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+permissions: {}
+jobs:
+  judge:
+    # pull_requests is empty for pull requests from forks
+    if: >-
+      github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.pull_requests[0]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Runs the code of the pull request, so it can only read.
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+    outputs:
+      wanted: ${{ steps.pr.outputs.wanted }}
+      pass: ${{ steps.gate.outputs.pass }}
+      base: ${{ steps.gate.outputs.base }}
+      report: ${{ steps.report.outputs.report }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Only pull requests of the daily task, and only their latest commit
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" > "$RUNNER_TEMP/pr.json"
+          jq -r --arg sha "$SHA" '"wanted=\(.state == "open" and .head.sha == $sha and (.title | contains("[Daily rendering improvement]")))"' "$RUNNER_TEMP/pr.json" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v6
+        if: steps.pr.outputs.wanted == 'true'
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Fonts, Japanese included
+        if: steps.pr.outputs.wanted == 'true'
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends fonts-crosextra-carlito fonts-liberation fonts-noto-cjk
+      - if: steps.pr.outputs.wanted == 'true'
+        run: npm ci && git fetch --quiet origin "$SHA"
+      - id: gate
+        if: steps.pr.outputs.wanted == 'true'
+        run: node .github/gate.mjs "$RUNNER_TEMP/pr.json"
+      - id: report
+        if: steps.pr.outputs.wanted == 'true'
+        run: |
+          end="end-$(openssl rand -hex 16)"
+          { echo "report<<$end"; cat report.md; echo "$end"; } >> "$GITHUB_OUTPUT"
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+  act:
+    needs: judge
+    if: needs.judge.outputs.wanted == 'true'
+    runs-on: ubuntu-latest
+    # May write, so it runs nothing from the pull request.
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+      BASE: ${{ needs.judge.outputs.base }}
+      REPORT: ${{ needs.judge.outputs.report }}
+    steps:
+      - name: Comment the result
+        run: |
+          id=$(gh api --paginate "repos/$GH_REPO/issues/$NUMBER/comments?per_page=100" \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- gate -->"))) | .id' | head -n 1)
+          if [ -n "$id" ]; then gh api --silent -X PATCH "repos/$GH_REPO/issues/comments/$id" -f body="$REPORT"
+          else gh api --silent "repos/$GH_REPO/issues/$NUMBER/comments" -f body="$REPORT"; fi
+      - name: Merge
+        if: needs.judge.outputs.pass == 'true'
+        run: |
+          if [ "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" != "$BASE" ]; then
+            echo '::error::main has moved since the judgement. Re-run all jobs.'; exit 1
+          fi
+          gh api -X PUT "repos/$GH_REPO/pulls/$NUMBER/merge" -f sha="$SHA" -f merge_method=squash --jq .message
