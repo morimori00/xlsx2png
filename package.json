@@ -1,6 +1,6 @@
 {
   "name": "xlsx2png",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "description": "Render Excel (.xlsx) sheets to PNG or base64, in Node and the browser. Charts, shapes, conditional formatting. No LibreOffice, no headless browser.",
   "keywords": [
     "xlsx",

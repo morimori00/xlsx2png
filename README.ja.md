@@ -47,19 +47,19 @@ await writeFile('out.png', await sheetToPng(await readFile('book.xlsx'), { sheet
 
 ### テーブル
 
-「テーブルとして書式設定」の組み込みスタイル60種と独自スタイル。見出し行、集計行、縞模様（行・列）、最初と最後の列の強調に対応します。[tables.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/tables.xlsx)
+「テーブルとして書式設定」の組み込みスタイル60種と独自スタイル。見出し行、集計行、縞模様（行・列）、最初と最後の列の強調に対応します。ピボットテーブルのスタイル、フィルターのボタン、スライサーも描きます。[tables.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/tables.xlsx)
 
 ![6種類のテーブル](https://raw.githubusercontent.com/morimori00/xlsx2png/main/docs/samples/tables.png)
 
 ### 図形、グループ、画像
 
-Excel のすべての基本図形（四角形、ブロック矢印、フローチャート、星、吹き出しなど）、直線、矢印、テキストボックス。グループは入れ子、回転、反転、拡大縮小に対応します。画像はPNG、JPEG、GIFです。図形内の文字は、禁則処理も含めてExcelと同じ位置で折り返します。[shapes.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/shapes.xlsx)
+Excel のすべての基本図形（四角形、ブロック矢印、フローチャート、星、吹き出しなど）、フリーフォーム、直線、コネクタ、矢印、テキストボックス、影、グラデーション、SmartArt、フォームのボタンやリスト。グループは入れ子、回転、反転、拡大縮小に対応します。画像はPNG、JPEG、GIF、EMF、WMFです。図形内の文字は、禁則処理も含めてExcelと同じ位置で折り返します。[shapes.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/shapes.xlsx)
 
 ![図形、グループ、画像](https://raw.githubusercontent.com/morimori00/xlsx2png/main/docs/samples/shapes.png)
 
 ### セル
 
-数値と日付の表示形式、フォント、塗りつぶし、テーマ色、罫線（斜め線を含む）、配置、縦向きの文字（90°の回転、縦書き）、結合、折り返し、縮小して全体を表示、列幅と行の高さ、非表示の行と列、目盛線。[cells.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/cells.xlsx)
+数値と日付の表示形式、フォント、塗りつぶし、テーマ色、罫線（斜め線を含む）、配置、任意の角度の文字と縦書き、セル内の複数の書式、右から左のシート、スパークライン、メモとコメント、背景画像、結合、折り返し、縮小して全体を表示、列幅と行の高さ、非表示の行と列、目盛線。[cells.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/cells.xlsx)
 
 ![セルの書式](https://raw.githubusercontent.com/morimori00/xlsx2png/main/docs/samples/cells.png)
 
@@ -71,12 +71,13 @@ Excel のすべての基本図形（四角形、ブロック矢印、フロー�
 
 ## 制限
 
-非対応: ウォーターフォールやツリーマップなど新しい種類のグラフ、等高線グラフ、EMF/WMF形式の画像、ピボットテーブルのスタイル、フィルターのボタン、90°以外の角度に回転したセルの文字（水平に描きます）、セル内の一部だけ変えた書式（1つの書式で描きます）、`.xls` / `.xlsb`、パスワード付きファイル。
+非対応: マップグラフ、3-D グラフのデータテーブル、描画結果が保存されていない SmartArt、`.xls` / `.xlsb`、パスワード付きファイル。
 
-- グラフ: 棒、折れ線、面、円、ドーナツ、散布図、バブル、レーダー、株価、複合（第2軸）。3-D は平面で、補助円グラフ付きの円は普通の円で描きます。誤差範囲、データテーブル、線形以外の近似曲線は描きません。項目軸が複数段のときは最も内側の段だけを表示します。
+- グラフ: 棒、折れ線、面、円、ドーナツ、散布図、バブル、レーダー、株価、等高線、ウォーターフォール、ヒストグラム、パレート図、じょうご、ツリーマップ、サンバースト、箱ひげ図、補助円・補助縦棒グラフ付きの円、3-D、複合（第2軸）。誤差範囲、データテーブル、すべての種類の近似曲線、複数段の項目軸にも対応します。
+- 簡略化: 複数の書式が混ざった文字の両端揃え・均等割り付け（字間を広げません）と縦書き、圧縮されたビットマップやグリフ番号を使うEMF/WMFの画像。
+- 新しい機能はMac版Excel 16.94と比べました。Windows版とは比べていません。EMF/WMFの画像はExcelと比べていません。
 - 条件付き書式: 値、数式、文字列、日付、重複、上位/下位、平均、カラースケール、データバー、アイコン。数式はよく使う関数（`AND`、`COUNTIF`、`WEEKDAY`、`TODAY`、`VLOOKUP` など約110個）を計算します。`TODAY()` は変換した日の日付です。
 - 描けないグラフと計算できない条件は飛ばし、`console.warn` に `xlsx2png: ...` と出します。
-- フリーフォームの図形は外枠の四角形で、折れ線や曲線のコネクタは直線で描きます。影と縦書きは再現しません。
 - 数式は再計算せず、ファイルに保存済みの計算結果を表示します。結果が保存されていないセルは空になります。
 - 画像は1辺16384pxまでです。超える場合はエラーになるので `scale` を下げてください。
 - 動作環境: Node 21.2以上、または `OffscreenCanvas` と `DecompressionStream('deflate-raw')` があるブラウザ。
