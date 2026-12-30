@@ -40,8 +40,16 @@ export function digitWidth({ name, size }) {
   return Math.max(1, Math.round(digit === 0.5 && !/^times/i.test(name) ? Math.round(px) / 2 : px * digit))
 }
 
+/**
+ * Superscript and subscript, in em of the full size: letters are `SCRIPT_SIZE` high, `rise` above the baseline, and need
+ * `extra` room in the line. Taken from the OS/2 table of Carlito, which has the metrics of Calibri.
+ */
+export const SCRIPT_SIZE = 0.65
+export const SCRIPTS = { superscript: { rise: 0.477, extra: 0.14 }, subscript: { rise: -0.14, extra: 0.05 } }
+
 /** Height in px of one line of text, which is also the automatic row height for it. */
-export const lineHeight = ({ name, size }) => Math.floor(Math.round(size * 96 / 72) * metrics(name)[2]) + 2
+export const lineHeight = ({ name, size, script }) =>
+  Math.floor(Math.round(size * 96 / 72) * metrics(name)[2]) + 2 + (script ? Math.round(size * 96 / 72 * SCRIPTS[script].extra) : 0)
 
 /** Height in px of one line of text in a shape or chart. */
 export const shapeLineHeight = ({ name, size }) => size * 96 / 72 * metrics(name)[3]

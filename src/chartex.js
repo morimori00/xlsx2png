@@ -11,7 +11,8 @@ import { isOn, kid, kids, number } from './xml.js'
 // ---- Reading ----
 
 const KINDS = ['waterfall', 'clusteredColumn', 'paretoLine', 'funnel', 'treemap', 'sunburst', 'boxWhisker']
-const MAX_POINTS = 100000, MAX_LEVELS = 20, MAX_BINS = 1000
+const MAX_POINTS = 100000, MAX_LEVELS = 20, MAX_BINS = 1000, MAX_VALUE = 1e300 // so that sums stay finite
+const MAX_CELLS = 2e6 // of all series together, which may show the same cells
 const MARGIN = 9.5
 const sum = values => values.reduce((a, b) => a + b, 0)
 const least = values => values.reduce((a, b) => Math.min(a, b), Infinity), most = values => values.reduce((a, b) => Math.max(a, b), -Infinity)
@@ -31,7 +32,7 @@ function readDim(node, lookup) {
   }
   const f = kid(node, 'f'), cells = lookup(f?.text ?? '')
   if (!cells) return []
-  const { values, codes, width } = cells, rowwise = f.attrs.dir === 'row', count = rowwise ? Math.ceil(values.length / width) : width
+  const { values, codes, cols: width } = cells, rowwise = f.attrs.dir === 'row', count = rowwise ? Math.ceil(values.length / width) : width
   const pick = (list, j) => rowwise ? list.slice(j * width, (j + 1) * width) : list.filter((_, i) => i % width === j)
   return Array.from({ length: Math.min(MAX_LEVELS, count) }, (_, j) => ({ values: pick(values, j), codes: pick(codes, j) }))
 }
@@ -60,7 +61,7 @@ function readLook(style, palette, theme, root) {
     color(i) {
       // ponytail: the shades of the monochromatic palettes (withinLinear) are drawn as one colour
       const entry = entries[i % entries.length], change = variations[Math.floor(i / entries.length) % variations.length]
-      return (entry && shapeColor({ kids: [{ ...entry, kids: [...entry.kids, ...change?.kids ?? []] }] }, theme.colors)) ?? seriesColor(i, theme.colors)
+      return (entry && shapeColor({ kids: [{ ...entry, kids: [...entry.kids, ...change?.kids ?? []] }] }, theme.colors)) ?? seriesColor(i, theme.colors, 0)
     }
   }
 }
@@ -101,7 +102,7 @@ export function readChartEx({ chart: root, style, colors }, theme, lookup, warn)
     }
     const main = labels && one(labels, { show: [false, false, true], separator: ', ' }), hidden = new Set(kids(labels, 'dataLabelHidden').map(l => number(l.attrs.idx, -1))), items = new Map(kids(labels, 'dataLabel').map(l => [number(l.attrs.idx, -1), one(l, main)]))
     const name = plainText(kid(node, 'tx'), lookup), visible = kid(props, 'visibility')?.attrs ?? {}, binning = kid(props, 'binning')
-    const values = nums.values.slice(0, MAX_POINTS).map(v => typeof v === 'number' ? v : null)
+    const values = nums.values.slice(0, MAX_POINTS).map(v => typeof v === 'number' && Math.abs(v) < MAX_VALUE ? v : null)
     return {
       kind, index, name: name || `系列${i + 1}`, values, code: nums.codes.find((_, k) => values[k] !== null) ?? 'General', levels: cats ? readDim(cats, lookup).map(l => l.values.map((v, k) => v === null ? '' : typeof v === 'number' ? formatValue(v, l.codes[k]) : String(v))) : [],
       /** `path`: the index of a point, or those of a node of a tree and its parents, whose formats it takes over. */
@@ -119,9 +120,15 @@ export function readChartEx({ chart: root, style, colors }, theme, lookup, warn)
       owner: number(node.attrs.ownerIdx), axes: kids(node, 'axisId').map(a => a.attrs.val ?? a.text.trim()), number: i
     }
   }
+  let left = MAX_CELLS
   const series = all.flatMap((node, i) => {
     if (isOn(node.attrs.hidden) || isOn(all[number(node.attrs.ownerIdx)]?.attrs.hidden)) return []
-    if (KINDS.includes(node.attrs.layoutId)) return [readSeries(node, i)]
+    if (KINDS.includes(node.attrs.layoutId)) {
+      if (left < 0) return []
+      const s = readSeries(node, i)
+      left -= s.values.length * (1 + s.levels.length)
+      return [s]
+    }
     warn(node.attrs.layoutId === 'regionMap' ? 'a map chart is not drawn' : `chart type not supported: ${node.attrs.layoutId}`)
     return []
   })
@@ -248,11 +255,13 @@ const measure = (ctx, font, text) => widthOf(ctx, suited(font, text), text)
 
 /** Text cut to a width with an ellipsis; '' when not even one letter is left. */
 function fit(ctx, font, text, width) {
+  if (!(width > 0)) return ''
   if (text.length > 300) text = text.slice(0, 300)
   if (measure(ctx, font, text) <= width) return text
   const chars = [...text]
-  while (chars.length && measure(ctx, font, chars.join('') + '…') > width) chars.pop()
-  return chars.length ? chars.join('').trimEnd() + '…' : ''
+  let [low, high] = [0, chars.length - 1] // the most letters with room for them
+  while (low < high) { const n = Math.ceil((low + high) / 2); if (measure(ctx, font, chars.slice(0, n).join('') + '…') <= width) low = n; else high = n - 1 }
+  return low ? chars.slice(0, low).join('').trimEnd() + '…' : ''
 }
 
 function drawChartEx(ctx, m, w, h) {

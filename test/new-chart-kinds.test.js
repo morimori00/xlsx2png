@@ -124,7 +124,7 @@ test('bad values are drawn without an error or an endless loop', drawn, () => {
   const kinds = ['waterfall', 'clusteredColumn', 'paretoLine', 'funnel', 'treemap', 'sunburst', 'boxWhisker']
   const layout = '<layoutPr><binning underflow="x" overflow="-1e308"><binSize val="-5"/></binning><subtotals><idx/></subtotals></layoutPr>'
   for (const kind of kinds) {
-    for (const dims of ['', data(null, []), data([[]], [null, 'x']), data([['a', null]], [1e308, -1e308, 1e308]), data(null, [0, 0]), '<chartData><data id="0"><numDim type="val"><lvl ptCount="1e99"><pt idx="-1">1</pt><pt idx="0">1</pt></lvl></numDim></data></chartData>']) {
+    for (const dims of ['', data(null, []), data([[]], [null, 'x']), data([['a', null]], [1e308, -1e308, 1e308]), data(null, [9.9e307, -9.9e307, 1e299, -1e299]), data(null, [0, 0]), '<chartData><data id="0"><numDim type="val"><lvl ptCount="1e99"><pt idx="-1">1</pt><pt idx="0">1</pt></lvl></numDim></data></chartData>']) {
       for (const axes of ['', '<axis id="0"><catScaling gapWidth="-7"/><tickLabels/></axis><axis id="1"><valScaling min="5" max="auto" majorUnit="1e-300"/><majorGridlines/><tickLabels/></axis>']) {
         const xml = page(dims, series(kind, `<dataLabels>${SHOW}</dataLabels>${layout}`, ' formatIdx="x"'), axes, '<title/><legend pos="?"/>')
         draw(xml); draw(xml, 20, 8)
@@ -146,6 +146,7 @@ test('a workbook as Excel writes it: hidden names, no cached values, a fallback 
     'xl/_rels/a.xml.rels': rels(rel('r1', 'drawing', 'd.xml')),
     'xl/d.xml': '<wsDr><absoluteAnchor><pos x="0" y="0"/><ext cx="1905000" cy="952500"/><AlternateContent><Choice Requires="cx1"><graphicFrame><graphic><graphicData uri="http://schemas.microsoft.com/office/drawing/2014/chartex"><chart id="r1"/></graphicData></graphic></graphicFrame></Choice><Fallback><sp/></Fallback></AlternateContent></absoluteAnchor></wsDr>',
     'xl/_rels/d.xml.rels': rels(rel('r1', 'chartEx', 'c.xml')),
+    'xl/_rels/c.xml.rels': rels(rel('r1', 'chartStyle', 'style.xml')), 'xl/style.xml': '<chartStyle><title>', // damaged, so left out
     'xl/c.xml': chart
   }), { scale: 1 })
   const image = await loadImage(png), ctx = createCanvas(200, 100).getContext('2d')
@@ -153,6 +154,11 @@ test('a workbook as Excel writes it: hidden names, no cached values, a fallback 
   const at = (x, y) => [...ctx.getImageData(x, y, 1, 1).data.slice(0, 3)]
   assert.deepEqual([at(55, 60), at(145, 60)], [[68, 114, 196], [237, 125, 49]])
   assert.deepEqual(chartExFormulas(parseXml(chart)), ['_xlchart.v1.0', '_xlchart.v1.10'])
+})
+
+test('many series of the same cells are not all read', () => {
+  const values = Array(1e5).fill(1), xml = page('<chartData><data id="0"><numDim type="val"><f>A</f></numDim></data></chartData>', series('boxWhisker').repeat(100))
+  assert.equal(model(xml, () => ({ values, codes: [], cols: 1 })).m.series.length, 21)
 })
 
 test('the sample has every kind', drawn, async () => {
