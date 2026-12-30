@@ -69,7 +69,7 @@ All 60 built-in table styles and custom ones, with header and total rows, banded
 
 ### Shapes, groups and pictures
 
-All preset and freeform shapes of Excel (rectangles, block arrows, flowchart symbols, stars, callouts, ...), lines, connectors, arrows and text boxes with their fills, gradients, outlines, dashes and shadows; SmartArt and form controls; groups, also nested, turned, flipped and scaled; PNG, JPEG, GIF, EMF and WMF pictures. Text in shapes breaks into lines where Excel breaks it, Japanese punctuation rules included. [shapes.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/shapes.xlsx)
+All preset and freeform shapes of Excel (rectangles, block arrows, flowchart symbols, stars, callouts, ...), lines, connectors, arrows and text boxes with their fills, gradients, outlines, dashes and shadows; SmartArt and form controls; groups, also nested, turned, flipped and scaled; PNG, JPEG and GIF pictures. Text in shapes breaks into lines where Excel breaks it, Japanese punctuation rules included. [shapes.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/shapes.xlsx)
 
 ![Shapes, grouped shapes and pictures](https://raw.githubusercontent.com/morimori00/xlsx2png/main/docs/samples/shapes.png)
 
@@ -88,8 +88,8 @@ Japanese fonts, era dates (令和), weekdays, ▲ for negative numbers, and line
 ## Limits
 
 - Not drawn: map charts, the data tables of 3-D charts, SmartArt without a stored drawing.
-- Simplified: spreading out the lines of justified text with several fonts, stacked text with several fonts, EMF/WMF pictures with packed bitmaps or glyph numbers.
-- The newer features were compared with Excel for Mac 16.94, not with Excel on Windows. EMF/WMF pictures were not compared with Excel.
+- Simplified: spreading out the lines of justified text with several fonts and stacked text with several fonts.
+- The newer features were compared with Excel for Mac 16.94, not with Excel on Windows.
 - Formulas are not recalculated. Cells show the result stored in the file, and are empty without one.
 - Conditional formats know about 110 functions. `TODAY()` is the day you render.
 - Chart types and conditions that cannot be handled are skipped with a `console.warn('xlsx2png: ...')`.
