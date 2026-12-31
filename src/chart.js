@@ -105,11 +105,12 @@ function readSeries(node, { type, theme, font, lookup, labels, date1904, vary, s
 }
 
 function readAxis(node, theme, font, lookup) {
-  const s = kid(node, 'scaling'), format = kid(node, 'numFmt')?.attrs, grid = kid(node, 'majorGridlines'), turn = kid(kid(node, 'txPr'), 'bodyPr')?.attrs
+  const s = kid(node, 'scaling'), format = kid(node, 'numFmt')?.attrs, grid = kid(node, 'majorGridlines'), minor = kid(node, 'minorGridlines'), turn = kid(kid(node, 'txPr'), 'bodyPr')?.attrs
   return {
     id: val(node, 'axId'), kind: node.name, hidden: on(node, 'delete', theme), side: val(node, 'axPos', 'l'), cross: val(node, 'crossAx'), crosses: val(node, 'crosses', 'autoZero'), crossesAt: num(node, 'crossesAt'),
     min: num(s, 'min'), max: num(s, 'max'), log: num(s, 'logBase'), reverse: val(s, 'orientation') === 'maxMin', major: num(node, 'majorUnit'), majorTime: val(node, 'majorTimeUnit', 'days'), baseTime: val(node, 'baseTimeUnit'),
     code: format && !isOn(format.sourceLinked) ? format.formatCode : null, grid: grid && readLine(kid(kid(grid, 'spPr'), 'ln'), theme, '#868686', 1),
+    minorGrid: minor && readLine(kid(kid(minor, 'spPr'), 'ln'), theme, '#868686', 1), minor: num(node, 'minorUnit'),
     ...readLine(kid(kid(node, 'spPr'), 'ln'), theme, '#868686', 1), tick: val(node, 'majorTickMark', 'cross'), labels: val(node, 'tickLblPos', 'nextTo'), skip: num(node, 'tickLblSkip'), flat: isOn(val(node, 'noMultiLvlLbl', '0')),
     font: textFont(node, theme, font), rotation: turn?.rot === undefined || Math.abs(turn.rot) > 5400000 ? null : turn.rot / 60000, upright: /^(eaVert|wordArtVert)/.test(turn?.vert ?? ''),
     title: readTitle(kid(node, 'title'), theme, { ...font, bold: true }, lookup), between: val(node, 'crossBetween', 'between') === 'between', units: { hundreds: 100, thousands: 1e3, tenThousands: 1e4, hundredThousands: 1e5, millions: 1e6, tenMillions: 1e7, hundredMillions: 1e8, billions: 1e9 }[val(kid(node, 'dispUnits'), 'builtInUnit')] ?? 1
@@ -212,7 +213,7 @@ function valueScale(axis, low, high, length, spare = 0.05) {
   if (axis.min === undefined) min = Math.floor(bottom / step + 1e-9) * step
   const ticks = []
   for (let i = 0; min + i * step <= max + step * 1e-6 && i < 1000; i++) ticks.push(+(min + i * step).toPrecision(12))
-  return { min, max, ticks, at: v => (v - min) / (max - min) }
+  return { min, max, step, ticks, at: v => (v - min) / (max - min) }
 }
 
 const dayOf = v => new Date((v - 25569) * 864e5)
@@ -491,6 +492,9 @@ function drawPlot(ctx, m, groups, area, inner) {
     if (values) out.items = values.map(v => ({ t: place(scale.at(v)), lines: [formatValue(v / axis.units, code, m.date1904)] }))
     else out.items = Array.from({ length: scale.count }, (_, i) => ({ t: place(scale.at(i)), lines: [scale.text(i)] }))
     out.ticks = values ? out.items.map(i => i.t) : Array.from({ length: scale.count + (scale.between ? 1 : 0) }, (_, i) => scale.between ? i / scale.count : i / Math.max(1, scale.count - 1))
+    // Minor gridlines of a value axis: every minor unit from the minimum, a fifth of the major unit unless the file gives one.
+    const fine = values && axis.minorGrid && scale.step ? (axis.minor > 0 && (scale.max - scale.min) / axis.minor < 1000 ? axis.minor : scale.step / 5) : 0
+    out.minor = fine ? Array.from({ length: Math.floor((scale.max - scale.min) / fine + 1e-6) + 1 }, (_, i) => place(scale.at(scale.min + i * fine))) : []
     if (axis.hidden || axis.labels === 'none' || (isX && p.joined)) { out.items = []; return out }
     const line = axis.font.size * 1.6, widths = out.items.map(i => widthOf(ctx, axis.font, i.lines[0])), widest = Math.max(0, ...widths)
     if (vertical) {
@@ -556,8 +560,9 @@ function drawPlot(ctx, m, groups, area, inner) {
     drawPlot3d(ctx, m, scene3d(ctx, m.view, all, plot), all, axes, labels)
     // Only the titles of the axes are left to draw.
     groups = []
-    axes = axes.map(a => ({ ...a, items: [], axis: { ...a.axis, line: null, grid: null } }))
+    axes = axes.map(a => ({ ...a, items: [], minor: [], axis: { ...a.axis, line: null, grid: null } }))
   }
+  for (const a of axes) for (const t of a.minor) segment(!a.vertical, t, a.axis.minorGrid)
   for (const a of axes) if (a.axis.grid) for (const t of a.ticks) segment(!a.vertical, t, a.axis.grid)
 
   const notes = []
