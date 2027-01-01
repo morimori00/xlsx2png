@@ -47,7 +47,7 @@ Every picture below is the unedited output of xlsx2png for the workbook linked n
 
 ### Charts
 
-Column, bar, line, area, pie, doughnut, scatter, bubble, radar and stock charts; stacked and 100% variants; waterfall, histogram, Pareto, funnel, treemap, sunburst, box and surface charts; pie of pie and bar of pie; 3-D charts; a second axis; data labels, data tables, legends, error bars, every type of trendline, date, logarithmic and multi-level axes, minor gridlines. [charts.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/charts.xlsx)
+Column, bar, line, area, pie, doughnut, scatter, bubble, radar and stock charts; stacked and 100% variants; waterfall, histogram, Pareto, funnel, treemap, sunburst, box and surface charts; pie of pie and bar of pie; 3-D charts; a second axis; data labels, data tables, legends, error bars, every type of trendline, date, logarithmic and multi-level axes, minor gridlines, drop lines and series lines. [charts.xlsx](https://github.com/morimori00/xlsx2png/blob/main/docs/samples/charts.xlsx)
 
 ![Twelve kinds of charts](https://raw.githubusercontent.com/morimori00/xlsx2png/main/docs/samples/charts.png)
 

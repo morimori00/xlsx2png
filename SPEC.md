@@ -110,6 +110,8 @@ including the Japanese ids 27-36 and 50-58. An unsupported code falls back to Ge
   `lookup` reads the cells. Elements left out mean "off" in files of Excel 2007 and "on" in later ones.
 - Axis limits follow Excel's rules: from zero unless the data spans less than 1/6 of its maximum, 5% headroom, steps
   of 1, 2 or 5. Minor gridlines of a value axis come every `minorUnit`, or every fifth of the major unit.
+- Drop lines of line and area charts run from the highest value of a category to the category axis, series lines between
+  the ends of the same series in neighbouring stacks. Neither is drawn in 3-D charts.
 
 - `layoutText` breaks the text of shapes and charts. Its rules (`UNITS` in `src/text.js`, hanging `、。，．,.`, line
   heights in `src/fonts.js`) come from measurements in Excel for Mac 16.94, read with AppleScript.
