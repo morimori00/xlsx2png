@@ -24,6 +24,7 @@ await writeFile('out.png', await sheetToPng(await readFile('book.xlsx'), { sheet
 - `data`: `ArrayBuffer` / `Uint8Array` / `Blob`（`File`）
 - `options.sheet`: シート名または0始まりの番号。既定は `0`
 - `options.scale`: 拡大率。既定は `2`
+- `options.headings`: `true` にすると、Excelの画面のように列番号（A, B, C）と行番号（1, 2, 3）を付けます。既定は `false`
 
 ## 見本
 

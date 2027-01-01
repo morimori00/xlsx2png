@@ -38,6 +38,7 @@ img.src = 'data:image/png;base64,' + await sheetToBase64(input.files[0])
 - `data`: `ArrayBuffer`, `Uint8Array` (so also `Buffer`) or `Blob` (so also `File`)
 - `options.sheet`: sheet name or 0-based index, default `0`
 - `options.scale`: pixel ratio, default `2`
+- `options.headings`: `true` draws the column letters (A, B, C) and row numbers (1, 2, 3) around the cells, as in Excel's window; default `false`
 
 Browsers need `OffscreenCanvas` and `DecompressionStream('deflate-raw')`.
 

@@ -40,8 +40,8 @@ export function layerFill(fill, under) {
   return { ...fill, bg: typeof under === 'string' ? under : under?.bg }
 }
 
-/** Returns paint(fill, x, y, w, h) for the patterns and gradients of cells. */
-export function fillPainter(ctx, createCanvas, scale) {
+/** Returns paint(fill, x, y, w, h) for the patterns and gradients of cells. `origin`: where A1 starts, before scaling. */
+export function fillPainter(ctx, createCanvas, scale, origin) {
   const patterns = new Map(), canvas = createCanvas(8, 8), to = canvas.getContext('2d'), dot = Math.max(1, Math.round(scale)) // canvas pixels per dot, a whole number to keep them sharp
   const patternOf = ({ pattern, fg, bg = '#ffffff' }) => {
     const key = pattern + fg + bg
@@ -60,7 +60,7 @@ export function fillPainter(ctx, createCanvas, scale) {
     if (fill.pattern) {
       const k = scale / dot
       ctx.save()
-      ctx.setTransform(dot, 0, 0, dot, scale, scale) // tiles start at the corner of A1, so that they continue from cell to cell
+      ctx.setTransform(dot, 0, 0, dot, origin[0] * scale, origin[1] * scale) // tiles start at the corner of A1, so that they continue from cell to cell
       ctx.imageSmoothingEnabled = false
       ctx.fillStyle = patternOf(fill)
       ctx.fillRect(x * k, y * k, w * k, h * k)

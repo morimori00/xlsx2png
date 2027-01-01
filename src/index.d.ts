@@ -6,6 +6,8 @@ export interface RenderOptions {
   sheet?: string | number
   /** Pixel ratio. Default: 2. */
   scale?: number
+  /** Draw the column letters and row numbers around the cells, as in Excel's window. Default: false. */
+  headings?: boolean
 }
 
 /** Worksheet names in workbook order. */

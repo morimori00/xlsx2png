@@ -18,6 +18,7 @@ sheetToBase64(data, options?) // -> Promise<string>, raw base64, no `data:` pref
 - `data`: `ArrayBuffer | Uint8Array (incl. Buffer, respect byteOffset) | Blob/File`
 - `options.sheet`: name or 0-based index, default `0`. Unknown sheet throws an Error listing the names.
 - `options.scale`: pixel ratio, default `2`. Must be a finite number > 0.
+- `options.headings`: draw the column letters and row numbers, default `false`. `showRowColHeaders` of the file is not read.
 - A canvas side over 16384 px or an area over 268435456 px throws a clear Error suggesting a smaller scale.
 
 ## `src/xlsx.js`
@@ -36,7 +37,8 @@ Sheet = {
   shapes: Shape[],     // back to front; see readDrawing
   fonts: Set<string>,  // every font name the sheet uses
   defaultCol: number,  // px width of columns past the used range, added when text runs past it
-  showGrid: boolean
+  showGrid: boolean,
+  plain: style         // the default style of the workbook; its font is that of the headings
 }
 style = {
   font: { name, size /* pt */, bold, italic, underline, strike, color /* '#rrggbb' */ },
@@ -72,7 +74,7 @@ including the Japanese ids 27-36 and 50-58. An unsupported code falls back to Ge
 
 ## `src/render.js`
 
-`renderSheet(sheet: Sheet, createCanvas: (w, h) => canvas, scale)` -> canvas
+`renderSheet(sheet: Sheet, createCanvas: (w, h) => canvas, scale, headings = false)` -> canvas
 
 - White background, then fills, gridlines (`#d4d4d4`, only where `showGrid` and the cell has no fill), text, borders.
 - `general` alignment: numbers right, booleans/errors centre, text left. Vertical top/center/bottom.
@@ -91,6 +93,10 @@ including the Japanese ids 27-36 and 50-58. An unsupported code falls back to Ge
 
 - Pictures (PNG, JPEG, GIF; cropped and flipped as stored) are drawn like shapes. Over 100 Mpx, broken or in another
   format: left out.
+
+- `headings` adds the strips of `src/headings.js` outside of the cells: as high as a line of the default font, and as wide as the
+  highest row number, at least three digits. Row numbers are at the right of a right-to-left sheet. The image grows by their
+  size, the letters and numbers of hidden rows and columns are skipped, and nothing of the sheet is drawn over them.
 
 ## `src/formula.js`, `src/conditional.js`
 

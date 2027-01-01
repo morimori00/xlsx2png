@@ -6,6 +6,7 @@ import { drawBar, drawIcon } from './conditional.js'
 import { drawShape } from './drawing.js'
 import { drawButton } from './filter.js'
 import { lineHeight, SCRIPTS } from './fonts.js'
+import { drawHeadingEdges, drawHeadings, headingSize } from './headings.js'
 import { drawMark, drawNote } from './notes.js'
 import { drawRich, lineWidth, richHeight } from './rich.js'
 import { isRtl, mirror, startsRtl } from './rtl.js'
@@ -44,15 +45,18 @@ function fitNumber(ctx, { text, value }, width) {
   return '#'.repeat(Math.max(1, Math.floor(width / ctx.measureText('#').width)))
 }
 
-export function renderSheet(sheet, createCanvas, scale) {
+export function renderSheet(sheet, createCanvas, scale, headings = false) {
   let runs = MAX_RUNS
   sheet = { ...sheet, cells: sheet.cells.map(cell => cell.runs && (runs -= cell.runs.length + cell.text.length / 50) < 0 ? { ...cell, runs: undefined } : cell) }
   const cols = [...sheet.cols], rows = [...sheet.rows]
   const measure = createCanvas(1, 1).getContext('2d')
+  const headingFont = sheet.plain?.font ?? { name: 'Calibri', size: 11 }
+  const [headWidth, headHeight] = headings ? headingSize(headingFont, rows.length) : [0, 0] // room for the headings
+  const limit = MAX_SIDE / scale - 3 - headWidth
 
   const X = [0]
   for (const w of cols) X.push(X.at(-1) + w)
-  extendColumns(measure, sheet, cols, X, MAX_SIDE / scale - 3)
+  extendColumns(measure, sheet, cols, X, limit)
   if (sheet.rtl) {
     sheet = mirror(sheet, cols, X)
     cols.reverse().forEach((w, c) => { X[c + 1] = X[c] + w })
@@ -63,7 +67,7 @@ export function renderSheet(sheet, createCanvas, scale) {
   const blocked = new Set(sheet.blockers?.map(b => b.r * 16384 + b.c))
 
   const checkSize = () => {
-    const width = Math.ceil((X.at(-1) + 3) * scale), height = Math.ceil((rows.reduce((a, b) => a + b, 0) + 3) * scale)
+    const width = Math.ceil((X.at(-1) + 3 + headWidth) * scale), height = Math.ceil((rows.reduce((a, b) => a + b, 0) + 3 + headHeight) * scale)
     if (width > MAX_SIDE || height > MAX_SIDE || width * height > MAX_AREA) {
       throw new Error(`The image would be ${width}x${height}px, over the ${MAX_SIDE}px / ${MAX_AREA}px² canvas limit. Use a smaller scale.`)
     }
@@ -143,14 +147,22 @@ export function renderSheet(sheet, createCanvas, scale) {
     end = Math.max(end, box.x + box.w + leanOf(box), box.angled?.right ?? 0)
   }
   // ponytail: the columns of a right-to-left sheet are already in their places, so there is no more room at its right
-  if (!sheet.rtl) addColumns(sheet, cols, X, MAX_SIDE / scale - 3, sheet.cols.length + MAX_EXTRA_COLS, end)
+  if (!sheet.rtl) addColumns(sheet, cols, X, limit, sheet.cols.length + MAX_EXTRA_COLS, end)
   const [width, height] = checkSize()
 
   const canvas = createCanvas(width, height), ctx = canvas.getContext('2d')
   ctx.fillStyle = '#ffffff'
   ctx.fillRect(0, 0, width, height)
   ctx.scale(scale, scale)
-  ctx.translate(1, 1) // room for borders on the outer edge
+  const origin = [1 + (sheet.rtl ? 0 : headWidth), 1 + headHeight] // room for borders on the outer edge
+  ctx.translate(...origin)
+  const heads = headings && { X, Y, cols, rows, font: headingFont, size: [headWidth, headHeight], rtl: sheet.rtl }
+  if (heads) {
+    drawHeadings(ctx, heads)
+    ctx.beginPath()
+    ctx.rect(-1, -1, X.at(-1) + 3, Y.at(-1) + 3) // nothing of the sheet may cover them
+    ctx.clip()
+  }
 
   if (sheet.background?.image) {
     // The tiles start at A1, one pixel of the picture to one of the sheet; the resolution stored in the file is ignored.
@@ -167,7 +179,7 @@ export function renderSheet(sheet, createCanvas, scale) {
     for (let i = c + 1; i < X.length && X[i] <= to + 0.5; i++) slanted.add(r * 16384 + i)
   }
 
-  const paintFill = fillPainter(ctx, createCanvas, scale)
+  const paintFill = fillPainter(ctx, createCanvas, scale, origin)
   for (const { x, y, w, h, style, lean } of boxes) {
     if (!style.fill || lean) continue
     if (typeof style.fill !== 'string') { paintFill(style.fill, x, y, w + 1, h + 1); continue }
@@ -199,6 +211,8 @@ export function renderSheet(sheet, createCanvas, scale) {
       }
     }
   }
+
+  if (heads) drawHeadingEdges(ctx, heads)
 
   // The cells next to a leaning one lie below it, whatever their order.
   for (const own of [false, true]) for (const box of leaning) if (box.lean.own === own) fillLeaning(ctx, box, paintFill)

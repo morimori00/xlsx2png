@@ -60,13 +60,15 @@ export async function sheetNames(data) {
 /**
  * Renders one sheet to PNG bytes.
  * @param {ArrayBuffer | Uint8Array | Blob} data contents of an .xlsx file
- * @param {{ sheet?: string | number, scale?: number }} [options] sheet: name or 0-based index (default 0); scale: pixel ratio (default 2)
+ * @param {{ sheet?: string | number, scale?: number, headings?: boolean }} [options] sheet: name or 0-based index (default 0); scale: pixel ratio (default 2);
+ *   headings: draw the column letters and row numbers of Excel's window (default false)
  * @returns {Promise<Uint8Array>}
  */
-export async function sheetToPng(data, { sheet = 0, scale = 2 } = {}) {
+export async function sheetToPng(data, { sheet = 0, scale = 2, headings = false } = {}) {
   if (!Number.isFinite(scale) || scale <= 0) throw new Error('scale must be a number greater than 0')
   const model = await (await readWorkbook(data)).sheet(sheet)
-  const canvas = renderSheet(model, await canvasFactory(model), scale)
+  if (headings) model.fonts.add(model.plain.font.name)
+  const canvas = renderSheet(model, await canvasFactory(model), scale, headings)
   const blob = await canvas.convertToBlob({ type: 'image/png' })
   return new Uint8Array(await blob.arrayBuffer())
 }
@@ -74,7 +76,7 @@ export async function sheetToPng(data, { sheet = 0, scale = 2 } = {}) {
 /**
  * Renders one sheet to a base64 PNG, without a `data:` prefix. Same arguments as sheetToPng.
  * @param {ArrayBuffer | Uint8Array | Blob} data
- * @param {{ sheet?: string | number, scale?: number }} [options]
+ * @param {{ sheet?: string | number, scale?: number, headings?: boolean }} [options]
  * @returns {Promise<string>}
  */
 export async function sheetToBase64(data, options) {
