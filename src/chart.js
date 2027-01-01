@@ -132,7 +132,7 @@ export function readChart(root, theme, lookup, warn) {
     const pie = /pie|doughnut/i.test(type), series = kids(node, 'ser'), vary = on(node, 'varyColors', theme) && (pie || series.length === 1), labels = readLabels(kid(node, 'dLbls'), theme, font, null)
     const style = val(node, 'scatterStyle') ?? val(node, 'radarStyle')
     const context = { type, count, solid, theme, font, lookup, labels, date1904, vary: vary && !['lineChart', 'scatterChart', 'radarChart'].includes(type), style, markers: type === 'lineChart' ? isOn(val(node, 'marker', '0')) : type === 'scatterChart' ? style !== 'line' && style !== 'smooth' : style === 'marker' }
-    const bars = kid(node, 'upDownBars'), high = kid(node, 'hiLowLines')
+    const bars = kid(node, 'upDownBars'), high = kid(node, 'hiLowLines'), drops = kid(node, 'dropLines'), links = type === 'barChart' && kid(node, 'serLines')
     groups.push({
       surface: type === 'surfaceChart' ? readSurface(node, chart, theme) : null,
       type, series: series.map(s => readSeries(s, context)).sort((a, b) => a.order - b.order), horizontal: val(node, 'barDir') === 'bar', grouping: val(node, 'grouping', 'standard'), filled: style === 'filled',
@@ -140,6 +140,7 @@ export function readChart(root, theme, lookup, warn) {
       of: type === 'ofPieChart' && readOfPie(node, theme, val(root, 'lang')),
       solid, ribbon: node.name === 'line3DChart', deep: solid && val(node, 'grouping', type === 'barChart' ? 'clustered' : 'standard') === 'standard', gapDepth: amount(node, 'gapDepth', 150, 0, 500) / 100, shape: val(node, 'shape', 'box'),
       axes: kids(node, 'axId').map(a => a.attrs.val), high: high && readLine(kid(kid(high, 'spPr'), 'ln'), theme, '#000000', 1),
+      drops: drops && readLine(kid(kid(drops, 'spPr'), 'ln'), theme, '#000000', 1), links: links && readLine(kid(kid(links, 'spPr'), 'ln'), theme, '#000000', 1),
       bars: bars && ['upBars', 'downBars'].map((n, i) => { const p = kid(kid(bars, n), 'spPr'); return { fill: readPaint(p, theme, i ? '#404040' : '#ffffff'), ...readLine(kid(p, 'ln'), theme, '#000000', 1) } })
     })
   }
@@ -586,10 +587,23 @@ function drawPlot(ctx, m, groups, area, inner) {
       const t = across(i)
       return t === null ? null : point(t, v)
     }, e => e.x ? p.xs : p.ys, e => e.x !== p.swap)
+    /** Drop lines: from the highest value of each category to the category axis. */
+    const drops = () => {
+      const foot = axes.find(a => a.axis === p.x).at, tops = new Map()
+      g.series.forEach((s, k) => s.values.forEach((v, i) => {
+        const at = p.xs.slot(i), top = g.spans[k][i]?.[1]
+        if (v !== null && at !== null && !(tops.get(at) >= top)) tops.set(at, top)
+      }))
+      ctx.beginPath()
+      for (const [at, top] of tops) { const [x, y] = point(p.xs.at(at), top); ctx.moveTo(x, y); ctx.lineTo(...p.swap ? [X(foot), y] : [x, Y(foot)]) }
+      stroke(ctx, g.drops)
+    }
+    if (g.drops && g.type !== 'areaChart') drops()
     if (g.type === 'barChart') drawBars(ctx, g, p, point, labels, errors)
     else if (g.type === 'areaChart') drawAreas(ctx, g, p, point, labels, errors, m.blanks)
     else if (p.scatter) drawPoints(ctx, g, p, point, labels, errors, Math.min(plot.r - plot.l, plot.b - plot.t))
     else drawSeriesLines(ctx, g, p, point, labels, errors, m.blanks)
+    if (g.drops && g.type === 'areaChart') drops() // the areas would hide them
     for (const { t, points, lines } of p.curves.filter(c => c.g === g)) {
       const spots = points.map(([x, y]) => point(p.xs.at(x), y))
       ctx.beginPath()
@@ -643,6 +657,18 @@ function drawBars(ctx, g, p, point, labels, errors) {
   const stacked = /stacked/i.test(g.grouping), n = stacked ? 1 : g.series.length, overlap = Math.min(0.999, g.overlap), slot = 1 / p.xs.count
   const width = slot / (n - (n - 1) * overlap + g.gap), base = p.ys.min > 0 ? p.ys.min : p.ys.max < 0 ? p.ys.max : 0
   const start = (k, at) => at * slot + width * g.gap / 2 + (stacked ? 0 : k * width * (1 - overlap))
+  // Series lines: from the end of each part of a stack to the same part of the next stack.
+  if (g.links && stacked) {
+    ctx.beginPath()
+    for (const spans of g.spans) {
+      const ends = spans.map((span, i) => [p.xs.slot(i), span?.[1]]).filter(([at]) => at !== null).sort((a, b) => a[0] - b[0])
+      ends.slice(1).forEach(([at, v], i) => {
+        const [before, u] = ends[i]
+        if (u !== undefined && v !== undefined) { ctx.moveTo(...point(start(0, before) + width, u)); ctx.lineTo(...point(start(0, at), v)) }
+      })
+    }
+    stroke(ctx, g.links)
+  }
   g.series.forEach((s, k) => g.spans[k].forEach((span, i) => {
     const at = p.xs.slot(i)
     if (!span || at === null) return
